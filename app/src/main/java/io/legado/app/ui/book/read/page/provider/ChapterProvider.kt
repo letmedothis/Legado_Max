@@ -17,6 +17,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.book.BookContent
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadThemePresets
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.read.page.entities.TextChapter
 import io.legado.app.utils.ColorUtils
@@ -252,6 +253,9 @@ object ChapterProvider {
 
     private fun getTypeface(fontPath: String): Typeface? {
         return kotlin.runCatching {
+            ReadThemePresets.fontAssetPath(fontPath)?.let { assetPath ->
+                return@runCatching Typeface.createFromAsset(appCtx.assets, assetPath)
+            }
             when {
                 fontPath.isContentScheme() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
                     appCtx.contentResolver

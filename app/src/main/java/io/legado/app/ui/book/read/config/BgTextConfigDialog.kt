@@ -26,6 +26,7 @@ import io.legado.app.databinding.ItemBgImageBinding
 import io.legado.app.help.DefaultData
 import io.legado.app.help.book.isImage
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadThemePresets
 import io.legado.app.help.http.newCallResponseBody
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.lib.dialogs.SelectItem
@@ -342,8 +343,8 @@ class BgTextConfigDialog : BaseDialogFragment(R.layout.dialog_read_bg_text) {
             val configFile = configDir.getFile("readConfig.json")
             configFile.createFileReplace()
             val config = ReadBookConfig.getExportConfig()
-            val fontPath = ReadBookConfig.textFont
-            if (fontPath.isNotEmpty()) {
+            val fontPath = config.textFont
+            if (fontPath.isNotEmpty() && ReadThemePresets.fontAssetPath(fontPath) == null) {
                 val fontDoc = FileDoc.fromFile(fontPath)
                 val fontName = fontDoc.name
                 val fontInputStream = fontDoc.openInputStream().getOrNull()

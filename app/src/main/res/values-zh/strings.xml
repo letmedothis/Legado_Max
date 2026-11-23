@@ -2788,4 +2788,6 @@
     <string name="auto_task_book_update_title">%1$s 有更新</string>
     <string name="auto_task_book_update_content">新章节：%1$d  最新：%2$s</string>
     <string name="auto_task_book_update_content_count">新章节：%1$d</string>
+    <string name="read_theme_presets">内置主题</string>
+    <string name="read_theme_presets_disable_shared_layout">选用主题会关闭共用布局</string>
 </resources>

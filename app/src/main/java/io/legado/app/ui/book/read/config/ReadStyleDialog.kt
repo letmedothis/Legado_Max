@@ -17,6 +17,7 @@ import io.legado.app.databinding.DialogReadBookStyleBinding
 import io.legado.app.databinding.ItemReadStyleBinding
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadThemePresets
 import io.legado.app.lib.dialogs.selector
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.lib.theme.bottomBackground
@@ -118,6 +119,17 @@ class ReadStyleDialog : BaseDialogFragment(R.layout.dialog_read_book_style),
         tvTextFont.setOnClickListener {
             showDialogFragment<FontSelectDialog>()
         }
+        btnReadThemePresets.setOnClickListener {
+            val presets = ReadThemePresets.configs
+            val title = if (ReadBookConfig.shareLayout) {
+                R.string.read_theme_presets_disable_shared_layout
+            } else {
+                R.string.read_theme_presets
+            }
+            requireContext().selector(title, presets.map { it.name }) { _, index ->
+                applyPreset(presets[index])
+            }
+        }
         tvTextIndent.setOnClickListener {
             context?.selector(
                 title = getString(R.string.text_indent),
@@ -141,9 +153,11 @@ class ReadStyleDialog : BaseDialogFragment(R.layout.dialog_read_book_style),
             ReadBook.loadContent(false)
         }
         cbShareLayout.onCheckedChangeListener = { _, isChecked ->
-            ReadBookConfig.shareLayout = isChecked
-            upView()
-            postEvent(EventBus.UP_CONFIG, arrayListOf(1, 2, 5))
+            if (ReadBookConfig.shareLayout != isChecked) {
+                ReadBookConfig.shareLayout = isChecked
+                upView()
+                postEvent(EventBus.UP_CONFIG, arrayListOf(1, 2, 5))
+            }
         }
         dsbTextSize.onChanged = {
             ReadBookConfig.textSize = it + 5
@@ -163,13 +177,35 @@ class ReadStyleDialog : BaseDialogFragment(R.layout.dialog_read_book_style),
         }
     }
 
-    private fun changeBgTextConfig(index: Int) {
+    private fun applyPreset(preset: ReadBookConfig.Config) {
+        val config = preset.copy(
+            textBold = if (AppConfig.textBoldMode == 1) preset.textBold else 0,
+        ).apply { setCurPageAnim(ReadBookConfig.pageAnim) }
+        val configs = ReadBookConfig.configList
+        val index = configs.indexOf(config).takeIf { it >= 0 } ?: run {
+            configs.add(config)
+            styleAdapter.addItem(config)
+            configs.lastIndex
+        }
+        val wasShared = ReadBookConfig.shareLayout
+        if (wasShared) {
+            ReadBookConfig.shareLayout = false
+            binding.cbShareLayout.isChecked = false
+        }
+        changeBgTextConfig(index, refreshLayout = wasShared)
+        binding.rvStyle.scrollToPosition(index)
+        ReadBookConfig.save()
+    }
+
+    private fun changeBgTextConfig(index: Int, refreshLayout: Boolean = false) {
         val oldIndex = ReadBookConfig.styleSelect
-        if (index != oldIndex) {
+        if (index != oldIndex || refreshLayout) {
             ReadBookConfig.styleSelect = index
             upView()
-            styleAdapter.notifyItemChanged(oldIndex)
-            styleAdapter.notifyItemChanged(index)
+            if (index != oldIndex) {
+                styleAdapter.notifyItemChanged(oldIndex)
+                styleAdapter.notifyItemChanged(index)
+            }
             postEvent(EventBus.UP_CONFIG, arrayListOf(1, 2, 5))
             if (AppConfig.readBarStyleFollowPage) {
                 postEvent(EventBus.UPDATE_READ_ACTION_BAR, true)

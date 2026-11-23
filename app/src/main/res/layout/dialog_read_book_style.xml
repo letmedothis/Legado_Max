@@ -279,6 +279,14 @@
             android:text="@string/text_bg_style"
             android:textSize="12sp" />
 
+        <Button
+            android:id="@+id/btn_read_theme_presets"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/read_theme_presets"
+            android:textAllCaps="false" />
+
         <TextView
             android:id="@+id/tv_share_layout"
             android:layout_width="wrap_content"
