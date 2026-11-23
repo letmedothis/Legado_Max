@@ -9,8 +9,12 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.BackupCrypto
+import io.legado.app.help.storage.BackupManifest
 import io.legado.app.help.storage.Restore
+import io.legado.app.help.storage.RestorePolicy
 import io.legado.app.lib.webdav.Authorization
 import io.legado.app.lib.webdav.WebDav
 import io.legado.app.lib.webdav.WebDavException
@@ -192,11 +196,24 @@ object AppWebDav {
      */
     @Throws(WebDavException::class)
     suspend fun downloadAndUnzipBackup(name: String) {
-        authorization?.let {
-            val webDav = WebDav(rootWebDavUrl + name, it)
-            webDav.downloadTo(Backup.zipFilePath, true)
+        val authorization = authorization ?: return
+        val webDav = WebDav(rootWebDavUrl + name, authorization)
+        webDav.downloadTo(Backup.zipFilePath, true)
+        val zipFile = File(Backup.zipFilePath)
+        val source = if (BackupCrypto.isEncrypted(zipFile)) {
+            val password = LocalConfig.password
+                ?: throw WebDavException("备份已加密，请先设置备份密码")
+            File("${Backup.zipFilePath}.dec").also { decrypted ->
+                BackupCrypto.decrypt(zipFile, decrypted, password)
+            }
+        } else {
+            zipFile
+        }
+        try {
             FileUtils.delete(Backup.backupPath)
-            ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
+            ZipUtils.unZipToPath(source, Backup.backupPath)
+        } finally {
+            if (source != zipFile) FileUtils.delete(source.absolutePath)
         }
     }
 
@@ -212,9 +229,9 @@ object AppWebDav {
      * @throws WebDavException 下载或恢复失败时抛出异常
      */
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) {
+    suspend fun restoreWebDav(name: String, policy: RestorePolicy = RestorePolicy.Merge) {
         downloadAndUnzipBackup(name)
-        Restore.restoreLocked(Backup.backupPath)
+        Restore.restoreLocked(Backup.backupPath, policy)
     }
 
     /**
@@ -263,11 +280,100 @@ object AppWebDav {
     @Throws(Exception::class)
     suspend fun backUpWebDav(fileName: String) {
         if (!NetworkUtils.isAvailable()) return
-        authorization?.let {
-            val putUrl = "$rootWebDavUrl$fileName"
-            WebDav(putUrl, it).upload(Backup.zipFilePath)
+        val authorization = authorization ?: return
+        val manifest = BackupManifest.read(File(Backup.backupPath, BackupManifest.FILE_NAME))
+        // 内容签名与云端最新备份一致时跳过上传（典型场景：数据没有变化的重复备份）
+        val unchanged = manifest != null &&
+            runCatching { latestManifestSignature() }.getOrNull() == manifest.contentSignature()
+        if (unchanged) {
+            AppLog.put("备份内容未变化，跳过云端上传")
+            return
         }
+        val zipFile = File(Backup.zipFilePath)
+        var uploadFile = zipFile
+        var encryptedTemp: File? = null
+        try {
+            if (AppConfig.backupEncrypt) {
+                val password = LocalConfig.password
+                if (password.isNullOrBlank()) {
+                    AppLog.put("未设置备份密码，本次备份按明文上传")
+                } else {
+                    encryptedTemp = File("${Backup.zipFilePath}.enc")
+                    BackupCrypto.encrypt(zipFile, encryptedTemp, password)
+                    uploadFile = encryptedTemp
+                }
+            }
+            val putUrl = "$rootWebDavUrl$fileName"
+            WebDav(putUrl, authorization).upload(uploadFile)
+            manifest?.let { uploadManifest(fileName, it) }
+        } finally {
+            encryptedTemp?.let { FileUtils.delete(it.absolutePath) }
+        }
+        cleanupOldBackups()
     }
+
+    /**
+     * 单独上传清单小文件，供下次备份做增量判断与恢复前摘要展示。
+     */
+    private suspend fun uploadManifest(zipFileName: String, manifest: BackupManifest) {
+        val authorization = authorization ?: return
+        val name = "$zipFileName.manifest.json"
+        WebDav(rootWebDavUrl + name, authorization)
+            .upload(GSON.toJson(manifest).toByteArray(), "application/json")
+    }
+
+    /**
+     * 读取云端最新的清单签名；无清单（旧版本上传）时返回 null。
+     */
+    private suspend fun latestManifestSignature(): String? {
+        val authorization = authorization ?: return null
+        if (!NetworkUtils.isAvailable()) return null
+        val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
+        val latest = WebDav(rootWebDavUrl, authorization).listFiles()
+            .filter { it.displayName.startsWith("backup") && it.displayName.endsWith(".manifest.json") }
+            // 只和本设备的备份比较，避免另一台设备内容相同导致本设备跳过上传
+            .filter { deviceName == null || it.displayName.contains(deviceName) }
+            .maxByOrNull { it.lastModify }
+            ?: return null
+        val bytes = WebDav(rootWebDavUrl + latest.displayName, authorization).download()
+        return GSON.fromJsonObject<BackupManifest>(String(bytes)).getOrNull()?.contentSignature()
+    }
+
+    /**
+     * 按设备名清理云端旧备份，保留最近 [AppConfig.backupKeepCount] 份。
+     * 固定名（backup-latest-*）永不删除。
+     */
+    private suspend fun cleanupOldBackups() {
+        val keep = AppConfig.backupKeepCount
+        if (keep <= 0) return
+        val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
+        val files = runCatching { WebDav(rootWebDavUrl, authorization!!).listFiles() }
+            .getOrNull()
+            ?: return
+        // 按"基础名"分组：backup-x.zip 与 backup-x.zip.manifest.json 视为同一份备份
+        files.filter { it.displayName.startsWith("backup") }
+            .filter { !it.displayName.startsWith("backup-latest") }
+            .filter { deviceName == null || it.displayName.contains(deviceName) }
+            .filter {
+                it.displayName.endsWith(".zip") || it.displayName.endsWith(".manifest.json")
+            }
+            .groupBy { it.displayName.baseBackupName() }
+            .entries
+            .sortedByDescending { (_, list) -> list.maxOf { it.lastModify } }
+            .drop(keep)
+            .flatMap { it.value }
+            .forEach { old ->
+                runCatching {
+                    WebDav(rootWebDavUrl + old.displayName, authorization!!).delete()
+                    AppLog.put("已清理旧备份: ${old.displayName}")
+                }.onFailure {
+                    AppLog.put("清理旧备份失败: ${old.displayName}\n${it.localizedMessage}")
+                }
+            }
+    }
+
+    private fun String.baseBackupName(): String =
+        removeSuffix(".manifest.json").removeSuffix(".zip")
 
     // ==================== 封面图集同步 ====================
 
@@ -277,6 +383,22 @@ object AppWebDav {
         val safeName = "${fileName.trimEnd('/').removeSuffix(".zip").normalizeFileName().ifBlank { "coverGallery" }}.zip"
         WebDav(coverGalleryWebDavUrl, authorization).makeAsDir()
         WebDav(coverGalleryWebDavUrl + safeName, authorization).upload(zipFile)
+    }
+
+    /**
+     * 上传书籍缓存压缩包（缓存管理页的"上传/上传全部"）
+     *
+     * 与书籍导出同放 books 目录：压缩包内是整本书的缓存目录（含 cache_manifest.json），
+     * 解压回 book_cache 即恢复缓存
+     */
+    suspend fun uploadCachePackage(fileName: String, zipFile: File) {
+        val authorization = authorization ?: throw NoStackTraceException("webDav没有配置")
+        if (!NetworkUtils.isAvailable()) throw NoStackTraceException("网络不可用")
+        val safeName = fileName.trimEnd('/').removeSuffix(".zip").normalizeFileName()
+            .ifBlank { "cache_${System.currentTimeMillis()}" }
+        WebDav(exportsWebDavUrl, authorization).makeAsDir()
+        WebDav(exportsWebDavUrl + "$safeName.zip", authorization)
+            .upload(zipFile, "application/zip")
     }
 
     // ==================== 背景图片同步 ====================

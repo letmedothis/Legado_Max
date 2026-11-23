@@ -14,8 +14,8 @@
     <io.legado.app.lib.prefs.Preference
         android:icon="@drawable/ic_storage_black_24dp"
         android:key="storageManage"
-        android:summary="@string/storage_manage_summary"
-        android:title="@string/storage_manage"
+        android:summary="@string/cache_manage_summary"
+        android:title="@string/cache_manage_title"
         app:iconSpaceReserved="false" />
 
     <io.legado.app.lib.prefs.Preference
@@ -30,6 +30,13 @@
         android:key="moduleStatus"
         android:summary="@string/module_status_summary"
         android:title="@string/module_status"
+        app:iconSpaceReserved="false" />
+
+    <io.legado.app.lib.prefs.Preference
+        android:icon="@drawable/ic_timer_black_24dp"
+        android:key="autoTaskManage"
+        android:summary="@string/auto_task_manage_desc"
+        android:title="@string/auto_task_manage"
         app:iconSpaceReserved="false" />
 
     <io.legado.app.lib.prefs.Preference

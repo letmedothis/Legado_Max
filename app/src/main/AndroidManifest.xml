@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
@@ -153,7 +154,8 @@
             android:alwaysRetainTaskState="true"
             android:configChanges="locale|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:exported="true"
-            android:launchMode="singleTask" />
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme.Main" />
         <!-- 阅读界面 -->
         <activity
             android:name=".ui.book.read.ReadBookActivity"
@@ -247,24 +249,24 @@
             android:configChanges="uiMode"
             android:launchMode="standard" />
         <activity
-            android:name=".ui.config.NavigationBarManageActivity"
+            android:name=".ui.config.navigationbar.NavigationBarManageActivity"
             android:launchMode="standard" />
         <activity
             android:name=".ui.config.theme.manage.ThemeManageActivity"
             android:configChanges="uiMode"
             android:launchMode="standard" />
         <activity
-            android:name=".ui.config.theme.legacy.appTheme.ApplicationThemeActivity"
+            android:name=".ui.config.theme.application.ApplicationThemeActivity"
             android:launchMode="standard" />
         <activity
-            android:name=".ui.config.theme.legacy.appTheme.ApplicationThemeEditActivity"
+            android:name=".ui.config.theme.application.edit.ApplicationThemeEditActivity"
             android:launchMode="standard" />
         <activity
-            android:name=".ui.config.TopBarManageActivity"
+            android:name=".ui.config.topbar.TopBarManageActivity"
             android:launchMode="standard" />
         <!-- 搜索界面 -->
         <activity
-            android:name=".ui.config.BubbleManageActivity"
+            android:name=".ui.config.bubble.BubbleManageActivity"
             android:launchMode="standard" />
         <activity
             android:name=".ui.config.ShareNoteTemplateManageActivity"
@@ -486,6 +488,23 @@
             android:name=".ui.file.FileManageActivity"
             android:configChanges="orientation|screenSize"
             android:hardwareAccelerated="true" />
+        <!-- 定时任务 -->
+        <activity
+            android:name=".ui.autoTask.AutoTaskActivity"
+            android:configChanges="orientation|screenSize"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTop" />
+        <activity
+            android:name=".ui.autoTask.AutoTaskEditActivity"
+            android:configChanges="orientation|screenSize"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ui.autoTask.AutoTaskDebugActivity"
+            android:configChanges="orientation|screenSize"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTop" />
         <!-- 选择文件 -->
         <activity
             android:name=".ui.file.HandleFileActivity"
@@ -683,12 +702,29 @@
         <service
             android:name=".service.DownloadService"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".service.AutoTaskService"
+            android:foregroundServiceType="dataSync|shortService"
+            tools:targetApi="vanilla_ice_cream" />
 
         <receiver
             android:name=".receiver.MediaButtonReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.AutoTaskAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.legado.app.AUTO_TASK_WAKE" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
@@ -730,6 +766,11 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
+        </intent>
+        <!-- 分享配置 JSON 时先探测有没有第三方接收方（见 Context.share） -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
         </intent>
     </queries>
 

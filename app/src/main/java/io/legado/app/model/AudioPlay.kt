@@ -15,6 +15,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.constant.AppConst
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.readRecord.ReadRecordSource
+import io.legado.app.help.book.CacheManifestHelper
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.getBookSource
 import io.legado.app.help.book.readSimulating
@@ -228,6 +229,21 @@ object AudioPlay : CoroutineScope by MainScope() {
                     removeLoading(index)
                     return
                 }
+                // 已离线缓存的章节直接播本地缓存，不再解析链接（断网也能播，且链接可能已过期）；
+                // 缓存按缓存当时的地址做 key，所以这里取"确实有缓存的地址"，与视频播放链路口径一致；
+                // 清单功能之前边播边缓存留下的老缓存没有留地址，只有一章有时按缓存内容反推一次
+                val cachedUrl = CacheManifestHelper.cachedMediaUrl(book, chapter)
+                    ?: CacheManifestHelper.recoverLegacyMediaUrl(book)
+                if (cachedUrl != null) {
+                    removeLoading(index)
+                    if (chapter.index == durChapterIndex) {
+                        durPlayUrl = cachedUrl
+                        durLyric = chapter.getVariable("lyric")
+                        callback?.upLyric(durLyric)
+                        upPlayUrl()
+                    }
+                    return
+                }
                 upLoading(true)
                 WebBook.getContent(this, bookSource, book, chapter)
                     .onSuccess { content ->
@@ -299,7 +315,8 @@ object AudioPlay : CoroutineScope by MainScope() {
     fun upDurChapter() {
         val book = book ?: return
         durChapter = appDb.bookChapterDao.getChapter(book.bookUrl, durChapterIndex)
-        durAudioSize = durChapter?.end?.toInt() ?: 0
+        //章节 end 存的是上次播放实测到的时长；历史数据里可能混进过 TIME_UNSET，别拿它当进度条 max
+        durAudioSize = durChapter?.end?.takeIf { it > 0 }?.toInt() ?: 0
         val title = durChapter?.title ?: appCtx.getString(R.string.data_loading)
         postEvent(EventBus.AUDIO_SUB_TITLE, title)
         postEvent(EventBus.AUDIO_SIZE, durAudioSize)

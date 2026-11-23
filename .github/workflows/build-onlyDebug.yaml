@@ -48,9 +48,9 @@ jobs:
           echo "release_tag=beta-${VERSION}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
           LOG_DELIMITER="UPDATE_LOG_${EVENT_SHA}"
+          NOTES_FILE="$(mktemp)"
+          COMMITS="$(git rev-list --reverse --no-merges "${BASE_SHA}..${EVENT_SHA}")"
           {
-            echo "update_log<<${LOG_DELIMITER}"
-            COMMITS="$(git rev-list --reverse --no-merges "${BASE_SHA}..${EVENT_SHA}")"
             for CATEGORY in "功能更新" "问题修复" "重构与优化" "文档" "测试" "构建与发布" "其他"; do
               CATEGORY_HAS_COMMITS=false
               while IFS= read -r COMMIT; do
@@ -83,8 +83,22 @@ jobs:
             if [[ -z "$COMMITS" ]]; then
               echo "- 本次没有可列出的提交。"
             fi
+          } > "$NOTES_FILE"
+
+          {
+            echo "update_log<<${LOG_DELIMITER}"
+            # Large upstream merges can exceed Linux's size limit for RELEASE_UPDATE_LOG.
+            if (( $(wc -c < "$NOTES_FILE") > 96 * 1024 )); then
+              printf '本次同步包含 %s 个提交。\n\n' "$(git rev-list --count --no-merges "${BASE_SHA}..${EVENT_SHA}")"
+              git log --no-merges -50 --format='- %s (%h)' "${BASE_SHA}..${EVENT_SHA}"
+              printf '\n[查看完整提交记录](%s/%s/compare/%s...%s)\n' \
+                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE_SHA" "$EVENT_SHA"
+            else
+              cat "$NOTES_FILE"
+            fi
             echo "${LOG_DELIMITER}"
           } >> "$GITHUB_OUTPUT"
+          rm -f "$NOTES_FILE"
 
   build:
     needs: prepare

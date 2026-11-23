@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.BuildConfig
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
@@ -136,8 +137,13 @@ object Backup {
     private const val TAG = "Backup"
     private const val READ_BG_DIR = "bg"
 
-    /** 互斥锁，防止并发备份操作 */
-    private val mutex = Mutex()
+    /**
+     * 备份/恢复共用的工作区锁。
+     *
+     * 两者都使用 `files/backup` 与 `tmp_backup.zip`，必须互斥；
+     * 恢复期间调用 [createSnapshot] 时不要再取锁，避免同一协程重入死锁。
+     */
+    internal val workMutex = Mutex()
 
     /** 备份文件名列表，定义所有需要备份的文件 */
     private val backupFileNames by lazy {
@@ -152,6 +158,7 @@ object Backup {
             "webSearchEngines.json",
             "replaceRule.json",
             HighlightRuleStore.backupFileName,
+            "bookChapter.json",
             "readRecord.json",
             "readRecordDetail.json",
             "readRecordSession.json",
@@ -367,13 +374,25 @@ object Backup {
      * @return 格式化的备份文件名
      */
     private fun getNowZipFileName(): String {
-        val backupDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val backupTime = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
             .format(Date(System.currentTimeMillis()))
-        val deviceName = AppConfig.webDavDeviceName
-        return if (deviceName?.isNotBlank() == true) {
-            "backup${backupDate}-${deviceName}.zip"
+        val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
+        return if (deviceName != null) {
+            "backup-${backupTime}-${deviceName}.zip"
         } else {
-            "backup${backupDate}.zip"
+            "backup-${backupTime}.zip"
+        }.normalizeFileName()
+    }
+
+    /**
+     * 仅保留最新备份时使用的固定名，按设备隔离，避免多设备互相覆盖。
+     */
+    private fun getLatestZipFileName(): String {
+        val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
+        return if (deviceName != null) {
+            "backup-latest-${deviceName}.zip"
+        } else {
+            "backup-latest.zip"
         }.normalizeFileName()
     }
 
@@ -385,38 +404,40 @@ object Backup {
      */
     private fun shouldBackup(): Boolean {
         if (!AppConfig.autoBackup) {
-            // 用户关闭了自动备份开关，跳过。不清 lastBackup，避免下次打开时立即触发。
+            // 用户关闭了自动备份开关，跳过。不清时间戳，避免下次打开时立即触发。
             return false
         }
-        val lastBackup = LocalConfig.lastBackup
-        return lastBackup + TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val day = TimeUnit.DAYS.toMillis(1)
+        // 本地：24 小时内成功过就跳过
+        if (LocalConfig.lastLocalBackupSuccess + day < now) {
+            return true
+        }
+        // 云端：配置了 WebDAV 且 24 小时没有成功备份时重试，失败按 1h/6h/24h 退避
+        if (AppWebDav.isOk && LocalConfig.lastCloudBackupSuccess + day < now) {
+            val wait = when (LocalConfig.backupRetryCount) {
+                0 -> 0L
+                1 -> TimeUnit.HOURS.toMillis(1)
+                2 -> TimeUnit.HOURS.toMillis(6)
+                else -> day
+            }
+            return LocalConfig.lastBackupAttempt + wait < now
+        }
+        return false
     }
 
     /**
-     * 自动备份入口
-     * 在满足条件时自动执行备份，包括：
-     * - 距离上次备份超过24小时
-     * - WebDav上不存在当日备份文件
-     * 
-     * @param context Android Context
+     * 自动备份入口。
+     *
+     * 频率由「本地/云端上次成功时间」控制（见 [shouldBackup]）；
+     * 失败时按 1h/6h/24h 退避重试，不再因为一次上传失败就静默 24 小时。
      */
     fun autoBack(context: Context) {
         if (shouldBackup()) {
             Coroutine.async {
-                mutex.withLock {
+                workMutex.withLock {
                     if (shouldBackup()) {
-                        val backupZipFileName = getNowZipFileName()
-                        val hasBackUp = try {
-                            AppWebDav.hasBackUp(backupZipFileName)
-                        } catch (e: Exception) {
-                            AppLog.put("检查WebDav备份是否存在失败，继续执行备份\n${e.localizedMessage}", e)
-                            false
-                        }
-                        if (!hasBackUp) {
-                            runBackup(context, AppConfig.backupPath, localOnly = false, onProgress = null)
-                        } else {
-                            LocalConfig.lastBackup = System.currentTimeMillis()
-                        }
+                        runBackup(context, AppConfig.backupPath, localOnly = false, onProgress = null)
                     }
                 }
             }.onError {
@@ -439,7 +460,7 @@ object Backup {
         localOnly: Boolean = false,
         onProgress: ((String) -> Unit)? = null
     ) {
-        mutex.withLock {
+        workMutex.withLock {
             withContext(IO) {
                 runBackup(context, path, localOnly, onProgress)
             }
@@ -523,7 +544,9 @@ object Backup {
         onProgress: ((String) -> Unit)? = null
     ) {
         LogUtils.d(TAG, "开始备份 path:$path")
-        LocalConfig.lastBackup = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        LocalConfig.lastBackup = now
+        LocalConfig.lastBackupAttempt = now
         val aes = BackupAES()
         FileUtils.delete(backupPath)
 
@@ -564,6 +587,10 @@ object Backup {
             onProgress?.invoke(BackupInfoHelper.getDisplayName(HighlightRuleStore.backupFileName))
             FileUtils.createFileIfNotExist(backupPath + File.separator + HighlightRuleStore.backupFileName)
                 .writeText(GSON.toJson(HighlightRuleStore.backupData(appCtx)))
+        }
+        if (selectedFiles.contains("bookChapter.json")) {
+            onProgress?.invoke(BackupInfoHelper.getDisplayName("bookChapter.json"))
+            stageBookChapters(backupPath)
         }
         if (selectedFiles.contains("readRecord.json")) {
             writeListToJson(mergeReadRecordsForLegacyCompat(appDb.readRecordDao.all), "readRecord.json", backupPath, onProgress)
@@ -737,6 +764,9 @@ object Backup {
 
         currentCoroutineContext().ensureActive()
 
+        // 清单最后写，保证记录的就是实际要打包的内容
+        writeManifest(backupPath, scope)
+
         val zipFileName = getNowZipFileName()
         val paths = getBackupPaths()
         FileUtils.delete(zipFilePath)
@@ -744,7 +774,7 @@ object Backup {
 
         // 根据配置决定使用固定文件名还是带日期的文件名
         val backupFileName = if (AppConfig.onlyLatestBackup) {
-            "backup.zip"
+            getLatestZipFileName()
         } else {
             zipFileName
         }
@@ -767,6 +797,14 @@ object Backup {
                         copyBackup(File(path), backupFileName)
                     }
                 }
+                LocalConfig.lastLocalBackupSuccess = System.currentTimeMillis()
+                if (!path.isNullOrBlank() && !path.isContentScheme()) {
+                    cleanupLocalBackups(
+                        path = path,
+                        keep = AppConfig.backupKeepCount,
+                        onlyLatest = AppConfig.onlyLatestBackup,
+                    )
+                }
             }
 
             // 上传到WebDav云端（仅本地模式时跳过）
@@ -774,7 +812,10 @@ object Backup {
                 try {
                     onProgress?.invoke(BackupInfoHelper.getDisplayName("webDavBackup"))
                     AppWebDav.backUpWebDav(zipFileName)
+                    LocalConfig.lastCloudBackupSuccess = System.currentTimeMillis()
+                    LocalConfig.backupRetryCount = 0
                 } catch (e: Exception) {
+                    LocalConfig.backupRetryCount = LocalConfig.backupRetryCount + 1
                     AppLog.put("上传备份至webdav失败\n$e", e)
                 }
             }
@@ -1067,6 +1108,163 @@ object Backup {
             writeListToJson(allChapters, fileName, rootPath, onProgress)
             LogUtils.d(TAG, "章节目录已备份，共 ${allChapters.size} 章")
         }
+    }
+
+    /**
+     * 备份章节目录。
+     *
+     * 只导出「有缓存目录」的书籍：它们才是离线阅读真正需要目录的那批，
+     * 体积可控。缓存书范围由「书籍缓存选择」决定。
+     */
+    private suspend fun stageBookChapters(rootPath: String) {
+        // 范围与「书籍缓存选择」保持一致：只导出用户选中、且缓存目录仍存在的书
+        val books = BookCacheSelectorConfig.getSelectedBooks()
+            .filter { File(BookHelp.cachePath, it.getFolderName()).isDirectory }
+        val chapters = books.flatMap { appDb.bookChapterDao.getChapterList(it.bookUrl) }
+        if (chapters.isNotEmpty()) {
+            writeListToJson(chapters, "bookChapter.json", rootPath)
+            LogUtils.d(TAG, "章节目录已备份: ${books.size} 本, ${chapters.size} 章")
+        }
+    }
+
+    /**
+     * 写入备份清单。必须在所有内容都 stage 完成后调用。
+     */
+    private fun writeManifest(rootPath: String, scope: BackupSelectorConfig.Scope) {
+        val root = File(rootPath)
+        val entries = root.listFiles()
+            ?.sortedBy { it.name }
+            ?.filter { it.name != BackupManifest.FILE_NAME }
+            ?.map { file ->
+                when {
+                    file.isDirectory -> BackupManifest.dirEntry(file.name, file)
+                    file.name.endsWith(".xml") -> BackupManifest.fileEntry(
+                        file.name, BackupManifest.KIND_PREFS, file
+                    )
+
+                    file.name.endsWith(".json") -> BackupManifest.fileEntry(
+                        file.name, BackupManifest.KIND_DB, file
+                    )
+
+                    else -> BackupManifest.fileEntry(
+                        file.name, BackupManifest.KIND_CONFIG, file
+                    )
+                }
+            }
+            .orEmpty()
+        val manifest = BackupManifest(
+            format = BackupManifest.FORMAT_V2,
+            createdAt = System.currentTimeMillis(),
+            appVersionCode = BuildConfig.VERSION_CODE,
+            dbVersion = runCatching { appDb.openHelper.readableDatabase.version }.getOrDefault(0),
+            deviceName = AppConfig.webDavDeviceName.orEmpty(),
+            scope = scope.key,
+            policyHint = BackupManifest.POLICY_MERGE,
+            encrypted = false,
+            entries = entries,
+        )
+        BackupManifest.write(File(root, BackupManifest.FILE_NAME), manifest)
+    }
+
+    /**
+     * 恢复前快照：只导数据库与章节目录，不含缓存/图片，体积小、生成快。
+     *
+     * 快照本身是合法备份包（带 manifest），可直接通过恢复流程回滚。
+     */
+    suspend fun createSnapshot(onProgress: ((String) -> Unit)? = null): File? {
+        // 调用方（Restore）已持有 workMutex，这里不能再取锁（Mutex 不可重入）
+        return run {
+            val staging = appCtx.filesDir.getFile("pre_restore_stage")
+            FileUtils.delete(staging)
+            staging.createFolderIfNotExist()
+            val stagingPath = staging.absolutePath
+            var result: File? = null
+            try {
+                writeListToJson(appDb.bookDao.all, "bookshelf.json", stagingPath, onProgress)
+                writeListToJson(appDb.bookmarkDao.all, "bookmark.json", stagingPath, onProgress)
+                writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", stagingPath, onProgress)
+                writeListToJson(appDb.bookSourceDao.all, "bookSource.json", stagingPath, onProgress)
+                writeListToJson(appDb.rssSourceDao.all, "rssSources.json", stagingPath, onProgress)
+                writeListToJson(appDb.rssStarDao.all, "rssStar.json", stagingPath, onProgress)
+                writeListToJson(appDb.ruleSubDao.all, "sourceSub.json", stagingPath, onProgress)
+                writeListToJson(appDb.replaceRuleDao.all, "replaceRule.json", stagingPath, onProgress)
+                writeListToJson(appDb.searchKeywordDao.all, "searchHistory.json", stagingPath, onProgress)
+                writeListToJson(appDb.txtTocRuleDao.all, "txtTocRule.json", stagingPath, onProgress)
+                writeListToJson(appDb.httpTTSDao.all, "httpTTS.json", stagingPath, onProgress)
+                writeListToJson(appDb.keyboardAssistsDao.all, "keyboardAssists.json", stagingPath, onProgress)
+                writeListToJson(appDb.dictRuleDao.all, "dictRule.json", stagingPath, onProgress)
+                writeListToJson(appDb.readRecordDao.all, "readRecord.json", stagingPath, onProgress)
+                writeListToJson(
+                    appDb.readRecordDao.getAllDetailsList(),
+                    "readRecordDetail.json",
+                    stagingPath,
+                    onProgress,
+                )
+                writeListToJson(
+                    appDb.readRecordDao.getAllSessionsList(),
+                    "readRecordSession.json",
+                    stagingPath,
+                    onProgress,
+                )
+                val chapters = appDb.bookDao.all.flatMap {
+                    appDb.bookChapterDao.getChapterList(it.bookUrl)
+                }
+                writeListToJson(chapters, "bookChapter.json", stagingPath, onProgress)
+                GSON.toJson(appDb.serverDao.all).let { json ->
+                    val text = BackupAES().runCatching { encryptBase64(json) }.getOrDefault(json)
+                    File(staging, "servers.json").writeText(text)
+                }
+                writeManifest(stagingPath, BackupSelectorConfig.Scope.Local)
+
+                val snapshotDir = appCtx.externalFiles.getFile("pre_restore")
+                    .createFolderIfNotExist()
+                val name = "pre_restore-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(Date(System.currentTimeMillis()))}.zip"
+                val target = File(snapshotDir, name)
+                // 打包 staging 的直接子项，保证文件位于包根目录（否则解压后多一层目录）
+                val paths = staging.listFiles()?.mapTo(arrayListOf()) { it.absolutePath }
+                    ?: arrayListOf()
+                if (ZipUtils.zipFiles(paths, target.absolutePath)) {
+                    pruneSnapshots(snapshotDir)
+                    LogUtils.d(TAG, "恢复前快照已生成: ${target.absolutePath}")
+                    result = target
+                }
+            } finally {
+                FileUtils.delete(staging)
+            }
+            result
+        }
+    }
+
+    private fun pruneSnapshots(dir: File) {
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("pre_restore-") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(3)
+            ?.forEach { FileUtils.delete(it.absolutePath) }
+    }
+
+    /**
+     * 清理本地旧备份，按设备分组保留最近 [keep] 份。
+     *
+     * [onlyLatest] 开启时本地只保留固定命名的 `backup-latest-*.zip`，
+     * 其余时间戳包全部清掉，避免与「保留最近备份数」叠加成两份。
+     */
+    private fun cleanupLocalBackups(path: String, keep: Int, onlyLatest: Boolean) {
+        val dir = File(path).takeIf { it.isDirectory } ?: return
+        val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
+        if (!onlyLatest && keep <= 0) return
+        val max = if (onlyLatest) 0 else keep
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("backup") && it.name.endsWith(".zip") }
+            ?.filter { !it.name.startsWith("backup-latest") }
+            ?.filter { deviceName == null || it.name.contains(deviceName) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(max)
+            ?.forEach {
+                FileUtils.delete(it.absolutePath)
+                LogUtils.d(TAG, "已清理本地旧备份: ${it.name}")
+            }
     }
 
     /**

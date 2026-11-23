@@ -1,5 +1,7 @@
 package io.legado.app.ui.widget.components.modalBottomSheet
 
+import io.legado.app.lib.theme.eInkGrayscale
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -58,10 +60,13 @@ fun AppModalBottomSheet(
             // 顶部用不受消耗链影响的静态状态栏高度补偿（asPaddingValues 不扣除
             // consumeWindowInsets 传入的 offset），满屏时标题不会顶到状态栏下
             val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            // 内容区域自适应高度，超长时支持滚动，样式与 BookBottomSheet 保持一致
+            // 内容区域自适应高度，超长时支持滚动，样式与 BookBottomSheet 保持一致。
+            // 灰阶贴在内容根而不是 ModalBottomSheet 的 modifier 上：sheet 的宿主带 offset 平移，
+            // 而 saveLayer 的图层按节点尺寸从原点截取，贴在 modifier 上会让平移后的内容只剩下半截。
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .eInkGrayscale()
                     .padding(top = statusBarTop)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp)

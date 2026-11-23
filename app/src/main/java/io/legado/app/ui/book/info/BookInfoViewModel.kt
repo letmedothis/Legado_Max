@@ -43,6 +43,7 @@ import io.legado.app.model.AudioPlay
 import io.legado.app.model.BookCover
 import io.legado.app.model.ReadBook
 import io.legado.app.model.ReadManga
+import io.legado.app.model.SharedJsScope
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.webBook.WebBook
@@ -165,8 +166,18 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             } else {
                 appDb.bookSourceDao.getBookSource(book.origin)?.also {
                     hasCustomBtn = it.customButton
+                    // 后台异步预下载 jsLib URL，避免首次 useweb 渲染时主线程 runBlocking 卡住
+                    SharedJsScope.prefetch(it.jsLib)
                 }
             }
+            AppLog.putReaderDebug(
+                "[TOC] upBook入口快照: name=${book.name}, author=${book.author}, " +
+                    "bookUrl=${book.bookUrl}, tocUrl='${book.tocUrl}', " +
+                    "intro.len=${book.intro?.length ?: -1}, intro.prefix='${book.intro?.take(16) ?: "null"}', " +
+                    "coverUrl='${book.coverUrl?.take(40) ?: "null"}', " +
+                    "latestChapterTitle='${book.latestChapterTitle}', " +
+                    "inBookshelf=$inBookshelf, isLocal=${book.isLocal}",
+            )
             bookData.postValue(book)
             upCoverByRule(book)
             if (book.tocUrl.isEmpty() && !book.isLocal) {
@@ -176,8 +187,10 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                 val chapterList = appDb.bookChapterDao.getChapterList(book.bookUrl)
                 AppLog.putReaderDebug("[TOC] upBook: DB已有${chapterList.size}章, isTocPartialLoad=${AppConfig.isTocPartialLoad}")
                 if (chapterList.isNotEmpty()) {
+                    AppLog.putReaderDebug("[TOC] upBook: 仅刷新目录、不走loadBookInfo（intro停留在DB快照）")
                     chapterListData.postValue(chapterList)
                 } else {
+                    AppLog.putReaderDebug("[TOC] upBook: tocUrl非空但DB无目录，仅 loadChapter、不走loadBookInfo")
                     loadChapter(book, isFromBookInfo = true)
                 }
             }
@@ -257,7 +270,13 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             WebBook.getBookInfo(scope, bookSource, book, canReName = canReName)
                 .onSuccess(IO) {
                     try {
-                        AppLog.putReaderDebug("[TOC] loadBookInfo成功: bookUrl=${book.bookUrl}, isWebFile=${it.isWebFile}, tocUrl=${it.tocUrl}")
+                        AppLog.putReaderDebug(
+                            "[TOC] loadBookInfo成功: bookUrl=${book.bookUrl}, isWebFile=${it.isWebFile}, " +
+                                "tocUrl='${it.tocUrl}', intro.len=${it.intro?.length ?: -1}, " +
+                                "intro.prefix='${it.intro?.take(16) ?: "null"}', " +
+                                "coverUrl='${it.coverUrl?.take(40) ?: "null"}', " +
+                                "latestChapterTitle='${it.latestChapterTitle}'",
+                        )
                         val dbBook = appDb.bookDao.getBook(book.name, book.author)
                         if (!inBookshelf && dbBook != null && !dbBook.isNotShelf && dbBook.origin == book.origin) {
                             dbBook.updateTo(it)
@@ -320,12 +339,16 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             if (AppConfig.isTocPartialLoad) {
                 tocLoading.postValue(true)
                 AppLog.putReaderDebug("[TOC] 部分加载开始, bookUrl=${book.bookUrl}")
+                var oldChapters: List<BookChapter> = emptyList()
+                var latestChapters: List<BookChapter> = emptyList()
                 execute(scope) {
+                    oldChapters = appDb.bookChapterDao.getChapterList(oldBook.bookUrl)
                     var firstEmitChapterSize: Int? = null
                     var hasShownNextTocLazyLoadToast = false
                     WebBook.getChapterListFlow(bookSource, book, runPreUpdateJs, isFromBookInfo = isFromBookInfo)
                         .collect { partial ->
                             val chapters = partial.chapters
+                            latestChapters = chapters.toList()
                             AppLog.putReaderDebug("[TOC] Flow emit: count=${chapters.size}, isComplete=${partial.isComplete}, bookUrl=${book.bookUrl}")
                             if (chapters.isEmpty()) return@collect
                             val firstSize = firstEmitChapterSize
@@ -364,10 +387,17 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                             }
                             postEvent(EventBus.TOC_PARTIAL_LOADED, book.bookUrl)
                         }
-                }.onError {
-                    chapterListData.postValue(emptyList())
-                    AppLog.put("获取目录失败\n${it.localizedMessage}", it)
-                    context.toastOnUi(R.string.error_get_chapter_list)
+                }.onError(IO) {
+                    if (oldChapters.isNotEmpty()) {
+                        restoreCachedChapterList(oldBook, book, oldChapters, latestChapters)
+                        chapterListData.postValue(oldChapters)
+                        AppLog.put("${context.getString(R.string.toc_load_failed_using_cache)}\n${it.localizedMessage}", it)
+                        context.toastOnUi(R.string.toc_load_failed_using_cache)
+                    } else {
+                        chapterListData.postValue(emptyList())
+                        AppLog.put("${context.getString(R.string.error_get_chapter_list)}\n${it.localizedMessage}", it)
+                        context.toastOnUi(R.string.error_get_chapter_list)
+                    }
                 }.onFinally {
                     tocLoading.postValue(false)
                     postEvent(EventBus.TOC_LOAD_COMPLETE, book.bookUrl)
@@ -382,9 +412,17 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                         }
                         chapterListData.postValue(it)
                     }.onError {
-                        chapterListData.postValue(emptyList())
-                        AppLog.put("获取目录失败\n${it.localizedMessage}", it)
-                        context.toastOnUi(R.string.error_get_chapter_list)
+                        val oldChapters = appDb.bookChapterDao.getChapterList(oldBook.bookUrl)
+                        if (oldChapters.isNotEmpty()) {
+                            bookData.postValue(oldBook)
+                            chapterListData.postValue(oldChapters)
+                            AppLog.put("${context.getString(R.string.toc_load_failed_using_cache)}\n${it.localizedMessage}", it)
+                            context.toastOnUi(R.string.toc_load_failed_using_cache)
+                        } else {
+                            chapterListData.postValue(emptyList())
+                            AppLog.put("${context.getString(R.string.error_get_chapter_list)}\n${it.localizedMessage}", it)
+                            context.toastOnUi(R.string.error_get_chapter_list)
+                        }
                     }
             }
         }
@@ -443,6 +481,30 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
 
     private fun savePartialBookChapters(chapters: List<BookChapter>) {
         appDb.bookChapterDao.insert(*chapters.toTypedArray())
+    }
+
+    /** 目录刷新失败时恢复旧目录、书籍信息和因标题/排序变化而改名的缓存文件。 */
+    private fun restoreCachedChapterList(
+        oldBook: Book,
+        currentBook: Book,
+        oldChapters: List<BookChapter>,
+        latestChapters: List<BookChapter>,
+    ) {
+        if (latestChapters.isNotEmpty()) {
+            BookHelp.createChapterCacheMigrator(currentBook, latestChapters).migrate(oldChapters)
+        }
+        if (currentBook.bookUrl != oldBook.bookUrl) {
+            appDb.bookChapterDao.delByBook(currentBook.bookUrl)
+        }
+        appDb.bookChapterDao.delByBook(oldBook.bookUrl)
+        appDb.bookChapterDao.insert(*oldChapters.toTypedArray())
+        if (appDb.bookDao.has(oldBook.bookUrl)) {
+            appDb.bookDao.update(oldBook)
+        }
+        if (inBookshelf) {
+            ReadBook.onChapterListUpdated(oldBook, loadContent = false)
+        }
+        bookData.postValue(oldBook)
     }
 
     fun loadGroup(groupId: Long, success: ((groupNames: String?) -> Unit)) {
@@ -709,7 +771,12 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                     appDb.searchBookDao.clearByOriginAuthor(book.origin, book.author)
                 }
                 if (book.isLocal) {
+                    // 本地书由 LocalBook 一并清缓存与封面
                     LocalBook.deleteBook(book, deleteOriginal)
+                } else {
+                    // 移出书架要连缓存一起清：缓存清单会让 clearInvalidCache 跳过该目录，
+                    // 不清的话这份缓存会一直占着空间
+                    BookHelp.clearCache(book)
                 }
             }
         }.onSuccess {

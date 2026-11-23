@@ -13,8 +13,6 @@ import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.collection.LruCache
 import androidx.core.graphics.createBitmap
@@ -28,19 +26,17 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.Target
 import io.legado.app.constant.AppPattern
-import io.legado.app.constant.PreferKey
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.glide.AdaptiveCoverTransformation
+import io.legado.app.help.glide.HtmlCoverRenderer
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.help.glide.OkHttpModelLoader
+import io.legado.app.lib.theme.EInkRender
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.lib.theme.backgroundColor
-import io.legado.app.help.config.CoverHtmlTemplateConfig
 import io.legado.app.model.BookCover
-import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.textHeight
 import io.legado.app.utils.toStringArray
 import android.view.ViewOutlineProvider
@@ -52,13 +48,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splitties.init.appCtx
 
 /**
  * 封面图片视图
- * 
+ *
  * 支持多种封面来源：
  * - 网络图片（通过URL加载）
  * - 默认封面（全局设置）
@@ -68,7 +63,7 @@ import splitties.init.appCtx
 @Suppress("unused")
 class CoverImageView @JvmOverloads constructor(
     context: Context,
-    attrs: AttributeSet? = null
+    attrs: AttributeSet? = null,
 ) : AppCompatImageView(context, attrs) {
     init {
         updateCoverBackground()
@@ -76,38 +71,32 @@ class CoverImageView @JvmOverloads constructor(
     companion object {
         private val _nameBitmapCache by lazy { LruCache<String, Bitmap>(33) }
         private val _needNameBitmap by lazy { LruCache<String, Boolean>(99) }
-        private val _htmlCoverCache by lazy { LruCache<String, Bitmap>(50) }
 
         /**
          * 书名绘制缓存（公开供 CoverLoader 使用）
          */
         val nameBitmapCache: LruCache<String, Bitmap> get() = _nameBitmapCache
-        
+
         /**
          * 是否需要绘制书名标记缓存（公开供 CoverLoader 使用）
          */
         val needNameBitmap: LruCache<String, Boolean> get() = _needNameBitmap
-        
-        /**
-         * HTML封面缓存（公开供 CoverLoader 使用）
-         */
-        val htmlCoverCache: LruCache<String, Bitmap> get() = _htmlCoverCache
 
         /**
          * 清除HTML封面缓存
-         * 
+         *
          * 在模板内容变更、切换选中模板、启用/禁用HTML封面时调用，
          * 确保书架上的封面能及时刷新
          */
         fun clearHtmlCoverCache() {
-            _htmlCoverCache.evictAll()
+            HtmlCoverRenderer.clearCache()
         }
 
         /**
          * 清除所有封面缓存
          */
         fun clearAllCache() {
-            _htmlCoverCache.evictAll()
+            HtmlCoverRenderer.clearCache()
             _nameBitmapCache.evictAll()
             _needNameBitmap.evictAll()
         }
@@ -146,7 +135,7 @@ class CoverImageView @JvmOverloads constructor(
         val measuredHeight = measuredWidth * 4 / 3
         super.onMeasure(
             widthMeasureSpec,
-            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
         )
     }
 
@@ -167,12 +156,12 @@ class CoverImageView @JvmOverloads constructor(
         val currentName = this.name ?: return
         if (AppConfig.useDefaultCover || needNameBitmap[bitmapPath.toString()] == true) {
             val currentAuthor = this.author
-            val pathName = if (drawBookAuthor){
+            val pathName = if (drawBookAuthor) {
                 currentName + currentAuthor
             } else {
                 currentName
             }
-            val cacheBitmap =  nameBitmapCache[pathName + width]
+            val cacheBitmap = nameBitmapCache[pathName + width]
             if (cacheBitmap != null) {
                 canvas.drawBitmap(cacheBitmap, 0f, 0f, null)
                 return
@@ -250,8 +239,7 @@ class CoverImageView @JvmOverloads constructor(
                     line++
                     namePaint.textSize = viewWidth / 10
                     startY = viewHeight * 0.2f + namePaint.textHeight * line
-                }
-                else if (startY > viewHeight * 0.8 && (name.size - index - 1) > 2) {
+                } else if (startY > viewHeight * 0.8 && (name.size - index - 1) > 2) {
                     startX += namePaint.textSize
                     line++
                     namePaint.textSize = viewWidth / 10
@@ -259,7 +247,7 @@ class CoverImageView @JvmOverloads constructor(
                 }
             }
         }
-        if (!drawBookAuthor){
+        if (!drawBookAuthor) {
             return bitmap
         }
         val authorPaint = TextPaint(namePaint).apply {
@@ -304,6 +292,19 @@ class CoverImageView @JvmOverloads constructor(
         } else {
             setBackgroundColor(Color.TRANSPARENT)
         }
+        applyEInkColorFilter()
+    }
+
+    /**
+     * 墨水屏渲染：封面位图灰阶。
+     *
+     * 主链路是窗口内容根的整层合成（[EInkRender.applyRootLayer]），这里是**零成本的兜底**：
+     * `ImageView.colorFilter` 只是绘制时的 Paint 过滤，不额外开离屏图层，且能覆盖根层够不到的
+     * 弹层（如自绘的 PopupWindow）。跟着 [updateCoverBackground] 一起刷新
+     * （init / 尺寸变化 / 每次 [load]），保证条目复用与开关切换（会重建界面）后都不残留旧滤镜。
+     */
+    private fun applyEInkColorFilter() {
+        colorFilter = EInkRender.androidFilterOrNull()
     }
 
     private val glideListener by lazy {
@@ -313,7 +314,7 @@ class CoverImageView @JvmOverloads constructor(
                 e: GlideException?,
                 model: Any?,
                 target: Target<Drawable>,
-                isFirstResource: Boolean
+                isFirstResource: Boolean,
             ): Boolean {
                 triggerChannel.trySend(Unit)
                 needNameBitmap.put(bitmapPath.toString(), true)
@@ -325,7 +326,7 @@ class CoverImageView @JvmOverloads constructor(
                 model: Any,
                 target: Target<Drawable>?,
                 dataSource: DataSource,
-                isFirstResource: Boolean
+                isFirstResource: Boolean,
             ): Boolean {
                 currentJob?.cancel()
                 currentJob = null
@@ -333,7 +334,6 @@ class CoverImageView @JvmOverloads constructor(
                 invalidate()
                 return false
             }
-
         }
     }
 
@@ -343,13 +343,13 @@ class CoverImageView @JvmOverloads constructor(
         fragment: Fragment? = null,
         lifecycle: Lifecycle? = null,
         overrideWidth: Int = 0,
-        overrideHeight: Int = 0
+        overrideHeight: Int = 0,
     ) {
         val galleryIdentity = listOf(
             searchBook.bookUrl,
             searchBook.origin,
             searchBook.name,
-            searchBook.author
+            searchBook.author,
         ).joinToString("|")
         load(searchBook.coverUrl, searchBook.name, searchBook.author, loadOnlyWifi, searchBook.origin, fragment, lifecycle, galleryIdentity = galleryIdentity, overrideWidth = overrideWidth, overrideHeight = overrideHeight)
     }
@@ -361,16 +361,16 @@ class CoverImageView @JvmOverloads constructor(
         lifecycle: Lifecycle? = null,
         overrideWidth: Int = 0,
         overrideHeight: Int = 0,
-        onLoadFinish: (() -> Unit)? = null
+        onLoadFinish: (() -> Unit)? = null,
     ) {
-       load(
-           book.getDisplayCover(), book.name, book.author,
-           loadOnlyWifi, book.origin, fragment, lifecycle,
-           galleryIdentity = book.bookUrl,
-           overrideWidth = overrideWidth,
-           overrideHeight = overrideHeight,
-           onLoadFinish = onLoadFinish
-       )
+        load(
+            book.getDisplayCover(), book.name, book.author,
+            loadOnlyWifi, book.origin, fragment, lifecycle,
+            galleryIdentity = book.bookUrl,
+            overrideWidth = overrideWidth,
+            overrideHeight = overrideHeight,
+            onLoadFinish = onLoadFinish,
+        )
     }
 
     /**
@@ -386,7 +386,7 @@ class CoverImageView @JvmOverloads constructor(
         lifecycle: Lifecycle? = null,
         overrideWidth: Int = 0,
         overrideHeight: Int = 0,
-        onLoadFinish: (() -> Unit)? = null
+        onLoadFinish: (() -> Unit)? = null,
     ) {
         load(
             display.getDisplayCover(), display.name, display.author,
@@ -394,7 +394,7 @@ class CoverImageView @JvmOverloads constructor(
             galleryIdentity = display.bookUrl,
             overrideWidth = overrideWidth,
             overrideHeight = overrideHeight,
-            onLoadFinish = onLoadFinish
+            onLoadFinish = onLoadFinish,
         )
     }
 
@@ -407,7 +407,7 @@ class CoverImageView @JvmOverloads constructor(
     fun load(group: BookGroup) {
         load(
             path = group.cover,
-            galleryIdentity = "bookGroup:${group.groupId}"
+            galleryIdentity = "bookGroup:${group.groupId}",
         )
     }
 
@@ -422,7 +422,7 @@ class CoverImageView @JvmOverloads constructor(
         galleryIdentity: String? = null,
         overrideWidth: Int = 0,
         overrideHeight: Int = 0,
-        onLoadFinish: (() -> Unit)? = null
+        onLoadFinish: (() -> Unit)? = null,
     ) {
         updateCoverBackground()
         val currentAuthor = author?.replace(AppPattern.bdRegex, "")?.trim()?.also {
@@ -433,14 +433,13 @@ class CoverImageView @JvmOverloads constructor(
         }
         val galleryDefaultCover = BookCover.getGalleryDefaultCover(
             galleryIdentity ?: listOfNotNull(sourceOrigin, path, name, author).joinToString("|"),
-            path
+            path,
         )
         val actualPath = galleryDefaultCover ?: path
         this.bitmapPath = actualPath
 
         // 检查是否启用HTML封面生成（由封面配置页的开关控制）
-        val htmlTemplate = CoverHtmlTemplateConfig.getSelectedTemplate()
-        if (galleryDefaultCover == null && appCtx.getPrefBoolean(PreferKey.coverHtmlEnable) && htmlTemplate.htmlCode.isNotBlank() && currentName != null) {
+        if (galleryDefaultCover == null && currentName != null && HtmlCoverRenderer.isApplicable(currentName)) {
             isHtmlCover = true
             loadHtmlCover(currentName, currentAuthor, onLoadFinish)
             return
@@ -454,7 +453,7 @@ class CoverImageView @JvmOverloads constructor(
                 .into(this)
         } else {
             if (galleryDefaultCover == null && drawBookName && currentName != null) {
-                val pathName = if (drawBookAuthor){
+                val pathName = if (drawBookAuthor) {
                     currentName + currentAuthor
                 } else {
                     currentName
@@ -480,7 +479,7 @@ class CoverImageView @JvmOverloads constructor(
                         e: GlideException?,
                         model: Any?,
                         target: Target<Drawable?>,
-                        isFirstResource: Boolean
+                        isFirstResource: Boolean,
                     ): Boolean {
                         onLoadFinish.invoke()
                         return false
@@ -491,7 +490,7 @@ class CoverImageView @JvmOverloads constructor(
                         model: Any,
                         target: Target<Drawable?>?,
                         dataSource: DataSource,
-                        isFirstResource: Boolean
+                        isFirstResource: Boolean,
                     ): Boolean {
                         onLoadFinish.invoke()
                         return false
@@ -508,147 +507,25 @@ class CoverImageView @JvmOverloads constructor(
     }
 
     /**
-     * 加载HTML封面
-     * 
-     * 流程：
-     * 1. 等待View布局完成（width/height > 0），超时则使用默认封面
-     * 2. 查询缓存，命中则直接使用
-     * 3. 获取当前选中模板，替换变量后通过WebView渲染生成Bitmap
-     * 4. 缓存结果并显示
-     * 
-     * 渲染使用固定尺寸600x900，不依赖CoverImageView的实际像素大小，
-     * 避免小尺寸下CSS视口过小导致文字溢出或偏移
+     * 加载 HTML 模板封面。
+     *
+     * 渲染与缓存都委托给 [HtmlCoverRenderer]（固定 600x900 渲染，与控件实际像素尺寸无关），
+     * 这里只负责把结果贴到控件上；渲染失败回退默认封面。
      */
     @SuppressLint("SetJavaScriptEnabled")
     private fun loadHtmlCover(bookName: String, author: String?, onLoadFinish: (() -> Unit)?) {
         currentJob?.cancel()
         currentJob = CoroutineScope(Dispatchers.Main).launch {
             try {
-                if (width <= 0 || height <= 0) {
-                    var attempts = 0
-                    do {
-                        delay(16L)
-                        attempts++
-                    } while ((width <= 0 || height <= 0) && attempts < 100)
-                }
-                if (width <= 0 || height <= 0) {
-                    setImageDrawable(BookCover.defaultDrawable)
-                    onLoadFinish?.invoke()
-                    return@launch
-                }
-
-                val htmlTemplate = CoverHtmlTemplateConfig.getSelectedTemplate()
-                val htmlCode = htmlTemplate.htmlCode
-                if (htmlCode.isBlank()) {
-                    setImageDrawable(BookCover.defaultDrawable)
-                    onLoadFinish?.invoke()
-                    return@launch
-                }
-
-                val cacheKey = "${htmlTemplate.id}-$bookName-$author"
-                val cachedBitmap = htmlCoverCache[cacheKey]
-                if (cachedBitmap != null) {
-                    setImageDrawable(cachedBitmap.toDrawable(resources))
-                    onLoadFinish?.invoke()
-                    return@launch
-                }
-
-                val renderedHtml = BookCover.renderHtmlTemplate(htmlCode, bookName, author ?: "")
-
-                val bitmap = generateHtmlCoverBitmap(renderedHtml)
-
-                if (bitmap != null) {
-                    htmlCoverCache.put(cacheKey, bitmap)
-                    setImageDrawable(bitmap.toDrawable(resources))
-                } else {
-                    setImageDrawable(BookCover.defaultDrawable)
-                }
+                val bitmap = HtmlCoverRenderer.load(bookName, author)
+                setImageDrawable(bitmap?.toDrawable(resources) ?: BookCover.defaultDrawable)
                 onLoadFinish?.invoke()
             } catch (_: CancellationException) {
+                // Job 被取消，不执行回调
             } catch (e: Exception) {
                 e.printStackTrace()
                 setImageDrawable(BookCover.defaultDrawable)
                 onLoadFinish?.invoke()
-            }
-        }
-    }
-
-    /**
-     * 使用WebView生成HTML封面Bitmap
-     * 
-     * 使用固定尺寸600x900渲染，确保CSS视口足够大，
-     * 文字和布局在不同设备上表现一致。
-     * 使用applicationContext避免Activity泄漏，每次用完即销毁。
-     * 设置超时保护（最多等待2.5秒），超时返回null使用默认封面。
-     */
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun generateHtmlCoverBitmap(html: String): Bitmap? {
-        val renderWidth = 600
-        val renderHeight = 900
-        return withContext(Dispatchers.Main) {
-            var wv: WebView? = null
-            try {
-                wv = WebView(context.applicationContext)
-                wv.settings.javaScriptEnabled = true
-                wv.settings.useWideViewPort = false
-                wv.settings.loadWithOverviewMode = false
-                wv.setInitialScale(100)
-
-                wv.measure(
-                    View.MeasureSpec.makeMeasureSpec(renderWidth, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(renderHeight, View.MeasureSpec.EXACTLY)
-                )
-                wv.layout(0, 0, renderWidth, renderHeight)
-
-                var renderComplete = false
-
-                wv.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        view?.postDelayed({
-                            if (renderComplete) return@postDelayed
-                            renderComplete = true
-                        }, 300)
-                    }
-                }
-
-                wv.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null)
-
-                var attempts = 0
-                while (!renderComplete && attempts < 40) {
-                    delay(50)
-                    attempts++
-                }
-
-                if (!renderComplete) {
-                    renderComplete = true
-                }
-
-                val bitmap = try {
-                    wv.measure(
-                        View.MeasureSpec.makeMeasureSpec(renderWidth, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(renderHeight, View.MeasureSpec.EXACTLY)
-                    )
-                    wv.layout(0, 0, renderWidth, renderHeight)
-                    val bmp = createBitmap(renderWidth, renderHeight)
-                    val canvas = Canvas(bmp)
-                    wv.draw(canvas)
-                    bmp
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    null
-                }
-
-                bitmap
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
-            } finally {
-                try {
-                    wv?.stopLoading()
-                    wv?.destroy()
-                } catch (_: Exception) {
-                }
             }
         }
     }
@@ -672,5 +549,4 @@ class CoverImageView @JvmOverloads constructor(
         currentJob?.cancel()
         currentJob = null
     }
-
 }

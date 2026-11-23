@@ -46,6 +46,7 @@ import io.legado.app.help.TextViewTagHandler
 import io.legado.app.help.WebCacheManager
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.getRemoteUrl
+import io.legado.app.lib.theme.EInkRender
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
@@ -89,6 +90,7 @@ import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.search.SearchAdapter
 import io.legado.app.domain.model.BookShelfState
 import io.legado.app.model.SourceCallBack
+import io.legado.app.model.login.isLoginUiV2
 import io.legado.app.ui.association.OnLineImportActivity
 import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.readRecord.BookReadRecordActivity
@@ -141,6 +143,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.BookBottomSheet
+import io.legado.app.ui.widget.refreshTopBarContentColor
 
 class BookInfoActivity :
     VMBaseActivity<ActivityBookInfoBinding, BookInfoViewModel>(toolBarTheme = Theme.Dark, showOpenMenuIcon = false),
@@ -323,6 +326,9 @@ class BookInfoActivity :
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         register(this)
         binding.titleBar.setBackgroundResource(R.color.transparent)
+        // 顶栏被改成透明（露出封面底图）后必须重算前景色：applyTopBarConfig 是按"不透明底"
+        // 算的内容色，不重算会让标题停在旧配色上，与随后重算的图标不同色、也可能与底图撞色
+        binding.titleBar.refreshTopBarContentColor()
         binding.refreshLayout?.setColorSchemeColors(accentColor)
         binding.arcView?.setBgColor(backgroundColor)
         binding.llContentBg?.setBackgroundColor(backgroundColor)
@@ -370,7 +376,7 @@ class BookInfoActivity :
         menu.findItem(R.id.menu_split_long_chapter)?.isChecked =
             viewModel.bookData.value?.getSplitLongChapter() ?: true
         menu.findItem(R.id.menu_login)?.isVisible =
-            !viewModel.bookSource?.loginUrl.isNullOrBlank()
+            viewModel.bookSource?.let { !it.loginUrl.isNullOrBlank() || it.isLoginUiV2() } ?: false
         menu.findItem(R.id.menu_set_source_variable)?.isVisible =
             viewModel.bookSource != null
         menu.findItem(R.id.menu_set_book_variable)?.isVisible =
@@ -615,6 +621,13 @@ class BookInfoActivity :
     }
 
     private fun showBook(book: Book) = binding.run {
+        AppLog.putReaderDebug(
+            "[TOC] showBook回调: name=${book.name}, " +
+                "intro.len=${book.intro?.length ?: -1}, intro.prefix='${book.intro?.take(16) ?: "null"}', " +
+                "coverUrl='${book.coverUrl?.take(40) ?: "null"}', " +
+                "latestChapterTitle='${book.latestChapterTitle}', " +
+                "totalChapterNum=${book.totalChapterNum}",
+        )
         showCover(book)
         tvName.text = book.name
         tvAuthor.text = getString(R.string.author_show, book.getRealAuthor())
@@ -695,40 +708,14 @@ class BookInfoActivity :
                 introTextView.text = intro
                 return
             }
-            val html = wrapUseWebHtml(intro.substring(8, lastIndex), viewModel.bookSource)
-            val pooledWebView = this.pooledWebView ?: let {
-                val pooledWebView = WebViewPool.acquire(this, Scope.INLINE)
-                val webView = pooledWebView.realWebView
-                webView.onResume()
-                prepareForInlineContent(webView)
-                installInlineContentRefitOnTouch(webView) {
-                    binding.tvIntroContainer.requestLayout()
-                }
-                webView.webViewClient = CustomWebViewClient(viewModel.bookSource)
-                webView.addJavascriptInterface(WebCacheManager, nameCache)
-                viewModel.bookSource?.let {
-                    webView.addJavascriptInterface(it as BaseSource, nameSource)
-                    val webJsExtensions = WebJsExtensions(it, this, webView)
-                    webView.addJavascriptInterface(webJsExtensions, nameJava)
-                }
-                pooledWebView
+            val rawHtml = intro.substring(8, lastIndex)
+            val source = viewModel.bookSource
+            // wrapUseWebHtml 会同步拼装 jsLib，URL 未命中缓存时内部 runBlocking 会阻塞主线程
+            // 因此先切 IO 拼装，完成后回主线程做 WebView 装配 + loadDataWithBaseURL
+            lifecycleScope.launch {
+                val html = withContext(IO) { wrapUseWebHtml(rawHtml, source) }
+                bindUseWebIntro(html, source)
             }
-            val webView = pooledWebView.realWebView
-            prepareForInlineContent(webView)
-            installInlineContentRefitOnTouch(webView) {
-                binding.tvIntroContainer.requestLayout()
-            }
-            if (initIntroView || this.pooledWebView == null) {
-                initIntroView = false
-                this.pooledWebView = pooledWebView
-                binding.tvIntroContainer.removeAllViews()
-            }
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            binding.tvIntroContainer.addView(webView)
-            val bookUrl = viewModel.getBook()?.bookUrl
-                ?.takeIf { it.startsWith("http", true) }
-                ?.substringBefore(",")
-            webView.loadDataWithBaseURL(bookUrl, html, "text/html", "utf-8", bookUrl)
             return
         }
         if (!initIntroView || pooledWebView != null) {
@@ -806,6 +793,48 @@ class BookInfoActivity :
         }
     }
 
+    /**
+     * 主线程执行 useweb 简介的 WebView 装配与内容加载。
+     *
+     * 前置假设：html 已经在 IO 线程拼装完成（参考 [showBookIntro] 的 <useweb> 分支），
+     * 本方法内不再触碰 SharedJsScope 相关的同步接口，避免主线程重新陷入 runBlocking。
+     */
+    private fun bindUseWebIntro(html: String, source: BookSource?) {
+        val pooledWebView = this.pooledWebView ?: let {
+            val pooledWebView = WebViewPool.acquire(this, Scope.INLINE)
+            val webView = pooledWebView.realWebView
+            webView.onResume()
+            prepareForInlineContent(webView)
+            installInlineContentRefitOnTouch(webView) {
+                binding.tvIntroContainer.requestLayout()
+            }
+            webView.webViewClient = CustomWebViewClient(source)
+            webView.addJavascriptInterface(WebCacheManager, nameCache)
+            source?.let {
+                webView.addJavascriptInterface(it as BaseSource, nameSource)
+                val webJsExtensions = WebJsExtensions(it, this, webView)
+                webView.addJavascriptInterface(webJsExtensions, nameJava)
+            }
+            pooledWebView
+        }
+        val webView = pooledWebView.realWebView
+        prepareForInlineContent(webView)
+        installInlineContentRefitOnTouch(webView) {
+            binding.tvIntroContainer.requestLayout()
+        }
+        if (initIntroView || this.pooledWebView == null) {
+            initIntroView = false
+            this.pooledWebView = pooledWebView
+            binding.tvIntroContainer.removeAllViews()
+        }
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        binding.tvIntroContainer.addView(webView)
+        val bookUrl = viewModel.getBook()?.bookUrl
+            ?.takeIf { it.startsWith("http", true) }
+            ?.substringBefore(",")
+        webView.loadDataWithBaseURL(bookUrl, html, "text/html", "utf-8", bookUrl)
+    }
+
     private fun upKinds(book: Book) = binding.run {
         lifecycleScope.launch {
             var kinds = book.getKindList()
@@ -858,11 +887,12 @@ class BookInfoActivity :
     }
 
     private fun showCover(book: Book) {
+        // 墨水屏渲染：整屏封面底图照常加载（此前在墨水屏下直接不加载，详情页看起来是空的），
+        // 由 ImageView 的 colorFilter 转灰阶
+        binding.bgBook.colorFilter = EInkRender.androidFilterOrNull()
         binding.ivCover.load(book, false) {
-            if (!AppConfig.isEInkMode) {
-                BookCover.loadBlur(this, BookCover.getDisplayCover(book), false, book.origin)
-                    .into(binding.bgBook)
-            }
+            BookCover.loadBlur(this, BookCover.getDisplayCover(book), false, book.origin)
+                .into(binding.bgBook)
         }
     }
 
@@ -877,13 +907,23 @@ class BookInfoActivity :
                     R.string.toc_s,
                     getString(R.string.error_load_toc),
                 )
-                binding.tvLasted.text = getString(R.string.lasted_show, book?.latestChapterTitle)
+                binding.tvLasted.text = getString(
+                    R.string.lasted_show,
+                    book?.latestChapterTitle.orEmpty(),
+                )
             }
 
             else -> {
+                val chapters = chapterList.orEmpty()
                 book?.let {
-                    binding.tvToc.text = getString(R.string.toc_s, it.durChapterTitle)
-                    binding.tvLasted.text = getString(R.string.lasted_show, it.latestChapterTitle)
+                    // durChapterTitle / latestChapterTitle 都可能为空（例如尚未打开过的 JS 源书籍），
+                    // 这里用目录首末章兜底，避免 String.format 把 null 打成字面量 "null"
+                    val currentTitle = it.durChapterTitle?.takeIf(String::isNotBlank)
+                        ?: chapters.firstOrNull()?.title.orEmpty()
+                    val latestTitle = it.latestChapterTitle?.takeIf(String::isNotBlank)
+                        ?: chapters.lastOrNull()?.title.orEmpty()
+                    binding.tvToc.text = getString(R.string.toc_s, currentTitle)
+                    binding.tvLasted.text = getString(R.string.lasted_show, latestTitle)
                 }
             }
         }

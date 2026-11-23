@@ -59,6 +59,15 @@
 
 # 保持js引擎调用的java类
 -keep class * extends io.legado.app.help.JsExtensions{*;}
+# JS 书源沙箱：Rhino 按方法名反射调用 JsSourceSandbox.evalString/evalStringWithData，
+# 该类不在 JsExtensions 继承链内、上方的 keep 覆盖不到，release 混淆后
+# 脚本调用 java.getQuickJsSandbox().evalString(...) 会报「TypeError: 找不到函数 evalString」
+-keep class io.legado.app.model.jsSource.JsSourceSandbox{*;}
+# 定时任务 cookie 门面：绑定成脚本作用域的 `cookie`，方法（getCookie/setCookie/getKey 等）
+# 只被 Rhino 按方法名反射调用、无 Kotlin 调用点，不保名会被 R8 改名/裁剪，
+# release 包任务脚本调 cookie.* 会报「找不到函数」。注意 `**.help.http.CookieStore`
+# 是精确类名匹配，覆盖不到 TaskCookieStore。
+-keep class io.legado.app.help.http.TaskCookieStore{*;}
 # 数据类
 -keep class **.data.entities.**{*;}
 # 高亮规则数据类：通过 GSON 持久化到 SharedPreferences 和 highlightRule.json 备份文件，
@@ -72,6 +81,11 @@
 # 不在 data.entities 包内，字段名被混淆会导致正式包恢复缓存时索引解析失败、.nb 文件无法复制
 -keep class io.legado.app.help.storage.BookCacheIndex{*;}
 -keep class io.legado.app.help.storage.ChapterCacheInfo{*;}
+# 缓存清单数据类：GSON 反射读写 book_cache/<书>/cache_manifest.json，
+# 字段名被混淆后 GSON 按名字匹配不到字段（chapters 退化成 LinkedTreeMap），
+# 缓存管理页会因 ClassCastException 崩溃、已缓存计数恒为 0
+-keep class io.legado.app.help.book.CacheBookManifest{*;}
+-keep class io.legado.app.help.book.CacheChapterManifest{*;}
 
 # Room 数据库（防止 R8 在 release 构建中剥离生成的 _Impl 类）
 -keep class io.legado.app.data.AppDatabase {*;}

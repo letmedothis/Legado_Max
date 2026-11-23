@@ -48,6 +48,7 @@
     <string name="update_log">更新日誌</string>
     <string name="bookshelf_empty">書架還空著，先去搜索書籍或從發現裏添加吧！</string>
     <string name="action_search">搜尋</string>
+    <string name="find_text">搜尋文字</string>
     <string name="action_download">下載</string>
     <string name="layout_list">列表</string>
     <string name="layout_grid3">網格三列</string>
@@ -61,6 +62,8 @@
     <string name="book_source">書源</string>
     <string name="book_source_manage">書源管理</string>
     <string name="book_source_manage_desc">新建/導入/編輯/管理書源</string>
+    <string name="rss_source_manage">訂閲源管理</string>
+    <string name="rss_source_manage_desc">新建/導入/編輯/管理訂閲源</string>
     <string name="setting">設定</string>
     <string name="theme_setting">主題設定</string>
     <string name="theme_setting_s">同主題/顏色相關的一些設定</string>
@@ -220,6 +223,7 @@
     <string name="replace_rule_invalid">替換規則為空或不滿足正則表達式要求</string>
     <string name="select_action">選擇操作</string>
     <string name="select_all">全選</string>
+    <string name="multi_select_count">已選擇 %1$d</string>
     <string name="select_all_count">全選 (%1$d/%2$d)</string>
     <string name="select_cancel_count">取消全選 (%1$d/%2$d)</string>
     <string name="dark_theme">深色模式</string>
@@ -415,6 +419,10 @@
     <string name="cache_rate_invalid">格式不正確，請填寫純數字（如 1500）或次數/毫秒（如 20/60000）</string>
     <string name="login_url">登錄 URL(loginUrl)</string>
     <string name="login_ui">登錄UI(loginUi)</string>
+    <string name="login_ui_v2_render_error">登錄介面載入失敗，loginUi(state) 必須回傳 {rows:[...]}，詳情見日誌</string>
+    <string name="login_ui_v2_action_error">登錄操作失敗：%1$s</string>
+    <string name="login_ui_v2_invalid_action">loginAction 回傳了無效的指令物件</string>
+    <string name="login_ui_v2_save_error">登錄資訊儲存失敗</string>
     <string name="login_check_js">登錄檢查JS(loginCheckJs)</string>
     <string name="comment">源注釋(sourceComment)</string>
     <string name="r_search_url">搜索地址 (url)</string>
@@ -481,6 +489,7 @@
 
     <string name="source_http_header">請求頭 (header)</string>
     <string name="debug_source">調試源</string>
+    <string name="stop_debug">停止調試</string>
     <string name="import_by_qr_code">二維碼導入</string>
     <string name="scan_qr_code">掃描二維碼</string>
     <string name="click_on_selected_show_menu">選中時點擊可彈出菜單</string>
@@ -501,6 +510,8 @@
     <string name="night_theme">夜間模式</string>
     <string name="eink_theme">E-Ink 模式</string>
     <string name="eink_theme_desc">電子墨水屏模式</string>
+    <string name="enable_eink_render">啟用墨水屏渲染</string>
+    <string name="enable_eink_render_summary">日間與夜間模式均套用電子墨水屏顯示風格（介面與圖片轉為灰階，捲動會更耗效能）</string>
     <string name="get_storage_per">需要存儲權限</string>
     <string name="double_click_exit">再按一次退出程式</string>
     <string name="import_book_per">導入本地書籍需存儲權限</string>
@@ -521,6 +532,12 @@
     <string name="input_replace_url">輸入替換規則網址</string>
     <string name="get_book_list_success">搜索列表獲取成功%d</string>
     <string name="non_null_name_url">名稱和 URL 不能為空</string>
+    <string name="overwrite">覆蓋</string>
+    <string name="source_url_duplicate_title">書源網址重複</string>
+    <string name="source_url_duplicate_cover_msg">已存在相同網址的書源「%1$s」，保存將覆蓋它，是否繼續？</string>
+    <string name="rss_source_url_duplicate_title">訂閲源網址重複</string>
+    <string name="rss_source_url_duplicate_cover_msg">已存在相同網址的訂閲源「%1$s」，保存將覆蓋它，是否繼續？</string>
+    <string name="overwrite_irrecoverable_hint">回收站已停用，被覆蓋的源將被徹底刪除、無法還原。</string>
     <string name="gallery">圖庫</string>
     <string name="get_ali_pay_hb">領支付寶紅包</string>
     <string name="non_update_url">沒有獲取到更新地址</string>
@@ -891,6 +908,7 @@
     <string name="sort_by_lastUpdateTime">更新時間排序</string>
     <string name="search_content">全文搜索</string>
     <string name="rss_source_empty">Empty now!</string>
+    <string name="open_rss_source">打開%1$s</string>
     <string name="explore_empty">目前沒有發現源!</string>
     <string name="page_key_set_help">將焦點放到輸入框按下物理按鍵會自動輸入鍵值,多個按鍵會自動用英文逗號隔開.</string>
     <string name="theme_name">主題名</string>
@@ -942,6 +960,13 @@
     <string name="reverse_content">反轉內容</string>
     <string name="debug">調試</string>
     <string name="source_used_api">源所用API</string>
+    <string name="source_info">源資訊</string>
+    <string name="source_info_name">名稱</string>
+    <string name="source_info_order">排序編號</string>
+    <string name="source_info_update_time">最後更新時間</string>
+    <string name="source_info_code_lines">代碼行數</string>
+    <string name="source_info_file_size">檔案大小</string>
+    <string name="source_info_never">未更新</string>
     <string name="api_category_variable">內建變數</string>
     <string name="api_category_function">內建函數</string>
     <string name="api_category_source_method">源物件方法</string>
@@ -956,6 +981,7 @@
     <string name="api_source_not_found">找不到該書源</string>
     <string name="crash_log">崩潰日誌</string>
     <string name="use_zh_layout">使用自訂中文分行</string>
+    <string name="allow_punct_at_line_start">標點允許出現在行首</string>
     <string name="image_style">圖片樣式</string>
     <string name="system_tts">系統TTS</string>
     <string name="export_type">導出格式</string>
@@ -975,6 +1001,13 @@
     <string name="use_default_cover_s">總是使用默認封面,唔顯示網路封面</string>
     <string name="title_font_size">字號</string>
     <string name="title_margin_top">上邊距</string>
+    <string name="title_split_mode">分段模式</string>
+    <string name="title_split_value">分段內容</string>
+    <string name="title_split_hint_position">填寫數字，如 5</string>
+    <string name="title_split_hint_mark">填寫字符，標題裡每個該字符處換行</string>
+    <string name="title_split_hint_regex">填寫正則表達式</string>
+    <string name="title_sub_font_size">次行字號</string>
+    <string name="title_line_spacing">標題行距</string>
     <string name="title_margin_bottom">下邊距</string>
     <string name="show">顯示</string>
     <string name="hide">隱藏</string>
@@ -1147,6 +1180,11 @@
     <string name="check_selected_interval">选中所选区间</string>
     <string name="show_add_to_shelf_alert_title">返回时提示放入书架</string>
     <string name="show_add_to_shelf_alert_summary">阅读未放入书架的书籍在返回时提示放入书架</string>
+    <string name="auto_add_shelf_title">按阅读时长自动加入书架</string>
+    <string name="auto_add_shelf_summary">读到设定的时长后自动把该书加入书架，加入后即停止计时</string>
+    <string name="auto_add_shelf_min_title">阅读时长（分钟）</string>
+    <string name="auto_add_shelf_min_summary">累计读到该时长后自动加入书架，至少 1 分钟</string>
+    <string name="auto_add_shelf_toast">已自动加入书架</string>
     <string name="review">段评</string>
     <string name="rule_review_url">段评URL（reviewUrl）</string>
     <string name="rule_avatar">段评发布者头像（avatarRule）</string>
@@ -1176,6 +1214,9 @@
     <string name="progress_bar_behavior">进度条行为</string>
     <string name="source_edit_text_max_line">源编辑框最大行数</string>
     <string name="source_edit_max_line_summary">%s,设置行数小于屏幕可显示的最大行数可以更方便的滑动到其他的字段进行编辑</string>
+    <string name="source_edit_preview_truncated">内容过长（%1$d 字符），已截断显示，点击全屏编辑</string>
+    <string name="source_edit_truncate_long_text">源编辑长代码截断</string>
+    <string name="source_edit_truncate_long_text_summary">默认关闭，书源/订阅源编辑页超长字段直接显示全文；开启后超过 1000 字符的字段改为只读预览，可避免超大文本排版卡顿</string>
     <string name="restore_last_book_process">是否恢复到跳转前的阅读进度？</string>
     <string name="search_scope">搜索范围</string>
     <string name="toggle_search_scope">切换</string>
@@ -1238,7 +1279,7 @@
     <string name="set_local_password">設定本地密碼</string>
     <string name="set_local_password_summary">本地密碼用於對備份的敏感信息加密和解密,如需在不同設備之間同步,本地密碼需一致.</string>
     <string name="only_latest_backup_t">仅保留最新備份</string>
-    <string name="only_latest_backup_s">本地備份僅保留最新備份文件</string>
+    <string name="only_latest_backup_s">本機只保留一份最新備份（固定檔名覆寫）；雲端份數由「保留最近備份數」控制</string>
     <string name="webdav_application_authorization_error">webDav應用驗證失敗</string>
     <string name="load_word_count">加載字數</string>
     <string name="replace_exclude_scope">排除範圍，選填书名或者书源 URL</string>
@@ -1341,6 +1382,7 @@
     <string name="manga_color_filter">滤镜</string>
     <string name="hide_manga_title">隐藏漫画列表标题</string>
     <string name="refresh_explore">刷新发现</string>
+    <string name="local_debug">本地調試</string>
     <string name="padding_display_cutouts">填充刘海区域</string>
     <string name="read_aloud_pause_resume">朗讀暫停/繼續</string>
     <string name="manga_epaper">墨水屏</string>
@@ -1357,6 +1399,7 @@
     <string name="sys_image_picker">系统图片选择器</string>
     <!-- Menu/settings strings added after the base locale; keep these in Traditional Chinese to avoid fallback. -->
     <string name="adapt_special_style">適配特殊樣式</string>
+    <string name="keep_blank_line">保留空行</string>
     <string name="add_all_to_shelf">全部加入書架</string>
     <string name="all_versions">所有版本</string>
     <string name="auto_update">自動更新</string>
@@ -1503,6 +1546,11 @@
     <string name="verbose_update_log_summary">記錄更詳細的更新過程日誌</string>
     <string name="video_setting">影片設定</string>
     <string name="video_setting_summary">自動播放、全螢幕播放等配置</string>
+    <string name="video_play_settings">播放</string>
+    <string name="video_cache_settings">緩存</string>
+    <string name="video_play_cache">邊播放邊緩存</string>
+    <string name="video_play_cache_summary">播放時緩存影片，看完可離線播放；關閉則只播放不緩存</string>
+    <string name="audio_play_cache">邊播放邊緩存</string>
     <string name="view_backup_info_s">查看備份檔案資訊</string>
     <string name="view_backup_info_t">查看備份資訊</string>
     <string name="view_cookie">查看 Cookie</string>
@@ -1541,6 +1589,15 @@
 
     <!-- Explore Show Column Layout -->
     <string name="switch_layout">切換佈局</string>
+    <string name="switch_layout_current">切換佈局(目前:%1$s)</string>
+    <string name="switch_to_new_explore">切換到新版發現</string>
+    <string name="switch_to_old_explore">切換到經典發現</string>
+    <string name="switch_to_new_rss">切換到新版訂閱</string>
+    <string name="switch_to_old_rss">切換到經典訂閱</string>
+    <string name="source_not_exist">源不存在</string>
+    <string name="select">選擇</string>
+    <string name="expand">展開</string>
+    <string name="error_view_detail">點擊查看詳情</string>
     <string name="select_column">選擇分列(%d)</string>
     <string name="select_column_count">選擇列數</string>
     <string name="switch_layout_list">列表</string>
@@ -2089,4 +2146,128 @@
     <string name="rr_date_format_md">M/d</string>
     <string name="rr_date_format_md_weekday">M/d E</string>
 
+
+    <!-- 緩存管理：書籍/音頻/視頻/漫畫緩存 -->
+    <string name="cache_manage_title">緩存管理</string>
+    <string name="cache_manage_summary">統一管理書籍、音頻、視頻、漫畫的離線緩存</string>
+    <string name="cache_manage_books">書籍</string>
+    <string name="cache_manage_audio">音頻</string>
+    <string name="cache_manage_video">視頻</string>
+    <string name="cache_manage_manga">漫畫</string>
+    <string name="cache_manage_stats">統計</string>
+    <string name="cache_manage_empty">暫無%1$s緩存</string>
+    <string name="cache_manage_cached_count_with_size">已緩存 %1$d/%2$d · %3$s</string>
+    <string name="cache_manage_size_calculating">計算中…</string>
+    <string name="cache_manage_chapters">已緩存章節</string>
+    <string name="cache_manage_search_chapter">搜尋章節</string>
+    <string name="cache_manage_all_chapters">全部</string>
+    <string name="cache_manage_cached">已緩存</string>
+    <string name="cache_manage_not_cached">未緩存</string>
+    <string name="cache_manage_long_press_hint">長按章節可多選，之後可批量緩存或刪除</string>
+    <string name="cache_manage_selected_count">已選 %1$d 章</string>
+    <string name="cache_manage_cache_selected">緩存</string>
+    <string name="cache_manage_cache_selected_done">已加入緩存隊列 %1$d 章</string>
+    <string name="cache_manage_add_bookshelf">加入書架</string>
+    <string name="cache_manage_use_cache">使用緩存</string>
+    <string name="cache_manage_add_bookshelf_success">已按緩存加入書架</string>
+    <string name="cache_manage_use_cache_success">已按緩存同步章節</string>
+    <string name="cache_manage_upload">上傳</string>
+    <string name="cache_manage_upload_all">上傳全部</string>
+    <string name="cache_manage_uploading">正在上傳…</string>
+    <string name="cache_manage_upload_success">上傳成功</string>
+    <string name="cache_manage_upload_failed">上傳失敗：%1$s</string>
+    <string name="cache_manage_delete_all">刪除全部</string>
+    <string name="cache_manage_delete_all_confirm">刪除當前列表 %1$d 本書的全部緩存？</string>
+    <string name="cache_manage_delete_book_confirm">刪除《%1$s》的全部緩存？</string>
+    <string name="cache_manage_delete_selected_confirm">刪除所選 %1$d 章的緩存？</string>
+    <string name="cache_manage_delete_chapter_failed">刪除章節緩存失敗：%1$s</string>
+    <string name="cache_manage_delete_failed">刪除緩存失敗：%1$s</string>
+    <string name="cache_manage_chapter_load_failed">讀取章節失敗：%1$s</string>
+    <string name="cache_manage_no_cache">沒有可上傳的緩存</string>
+    <string name="cache_manage_use_cache_failed">找不到這本書的緩存清單，無法把它加回書架</string>
+    <string name="cache_manage_search_empty">沒有符合的書籍</string>
+    <string name="cache_manage_pack_failed">打包緩存失敗</string>
+    <string name="cache_manage_batch_empty">沒有可操作的緩存</string>
+    <string name="cache_manage_batch_upload_done">批量上傳完成：成功 %1$d 個，失敗 %2$d 個</string>
+    <string name="delete_success">已刪除</string>
+    <string name="storage_cache_internal_name">內部緩存</string>
+    <string name="storage_cache_internal_desc">Cronet 下載臨時檔案、匯出臨時檔案、WebView 網絡緩存等</string>
+    <!--Backup restore-->
+    <string name="pre_restore_snapshot_t">恢復前快照</string>
+    <string name="pre_restore_snapshot_s">恢復前自動備份資料庫與章節目錄，保留 3 份</string>
+    <string name="restore_policy_t">恢復方式</string>
+    <string name="restore_policy_s">合併只補不刪；覆寫會刪除本機有、備份沒有的資料</string>
+    <string name="backup_password_t">備份密碼</string>
+    <string name="backup_password_s">用於加密上傳到 WebDAV 的備份包與敏感設定，留空則加密不生效</string>
+    <string name="backup_password_unset">未設定</string>
+    <string name="backup_keep_count_s">雲端與本機每台裝置保留的份數；0 = 不限制</string>
+    <string name="backup_encrypt_t">加密備份包</string>
+    <string name="backup_encrypt_s">僅對上傳到 WebDAV 的備份包使用 AES-GCM 加密，需先設定備份密碼</string>
+    <string name="backup_keep_count_t">保留最近備份數</string>
+    <string name="fvd_manifest_summary">%1$s · %2$s · %3$d 項</string>
+    <string name="edit_js_script">編輯 JS 腳本</string>
+    <string name="js_source_new">新增 JS 書源</string>
+    <string name="js_source_save_failed">JS 書源儲存失敗：%1$s</string>
+    <string name="js_source_error_empty">JS 書源內容為空</string>
+    <string name="js_source_error_too_large">JS 書源不能超過 1 MiB</string>
+    <string name="js_source_error_script_failed">JS 源腳本執行失敗：%1$s</string>
+    <string name="js_source_error_no_config">JS 源缺少頂層 config 配置物件（兼容舊版 source）</string>
+    <string name="js_source_error_config_invalid">config 配置物件不正確：%1$s</string>
+    <string name="js_source_error_url_required">JS 源的 bookSourceUrl 不能為空</string>
+    <string name="js_source_error_name_required">JS 源的 bookSourceName 不能為空</string>
+    <string name="js_source_error_function_required">JS 源缺少必備函數 %1$s</string>
+    <string name="js_source_error_explore_function">JS 源聲明了 exploreUrl，但缺少 explore 函數</string>
+    <string name="js_source_error_explore_title">exploreUrl 第 %1$d 項缺少 title</string>
+    <string name="js_source_error_login_ui_name">loginUi 第 %1$d 項缺少 name</string>
+    <string name="js_source_error_not_found">原書源已不存在，請重新打開後保存</string>
+    <string name="js_source_error_url_conflict">目標書源 URL 已存在，請先刪除目標書源</string>
+    <string name="js_source_error_result_type">JS 源返回值類型不正確：%1$s</string>
+    <string name="js_source_error_stringify">JS 返回值序列化失敗：%1$s</string>
+    <string name="js_source_error_main_empty">mainJs 為空，不是 JS 書源</string>
+    <string name="js_source_error_https_only">二進制請求只允許 HTTPS</string>
+    <string name="js_source_error_body_too_large">二進制請求正文過大</string>
+    <string name="js_source_content_empty">內容為空</string>
+    <string name="js_source_download_url_empty">下載連結為空</string>
+    <string name="js_source_library_ref_invalid">外置 JS 庫引用格式不支持</string>
+    <string name="js_source_library_missing">此 JS 書源依賴外置庫，請導入完整 JSON 書源</string>
+    <string name="js_source_library_mismatch">外置 JS 庫與主腳本不匹配，請重新導入完整 JSON 書源</string>
+    <string name="js_source_sandbox_script_invalid">沙箱腳本為空或過大</string>
+    <string name="js_source_sandbox_output_too_large">沙箱返回值過大</string>
+    <string name="js_source_archive_too_large">壓縮包數據過大</string>
+    <string name="js_source_archive_entry_invalid">壓縮包條目名不合法</string>
+
+    <!-- 精準管理：定時任務 -->
+    <string name="auto_task_service">定時任務</string>
+    <string name="auto_task_manage">定時任務管理</string>
+    <string name="auto_task_manage_desc">管理定時任務</string>
+    <string name="auto_task_add">新增任務</string>
+    <string name="auto_task_edit">編輯任務</string>
+    <string name="auto_task_delete">刪除任務</string>
+    <string name="auto_task_debug">調試任務</string>
+    <string name="import_auto_task">導入定時任務</string>
+    <string name="auto_task_batch_cron">批次修改 Cron</string>
+    <string name="auto_task_name_required">名稱不能為空</string>
+    <string name="auto_task_not_run">未執行</string>
+    <string name="auto_task_last_run">上次執行：%1$s</string>
+    <string name="auto_task_last_error">上次錯誤：%1$s</string>
+    <string name="auto_task_item_summary">Cron：%1$s | %2$s</string>
+    <string name="auto_task_running">正在執行：%1$s</string>
+    <string name="auto_task_running_state">執行中</string>
+    <string name="auto_task_no_task">暫無任務</string>
+    <string name="auto_task_no_enabled">沒有啟用的任務</string>
+    <string name="auto_task_script_empty">定時任務腳本為空</string>
+    <string name="auto_task_failed">定時任務執行失敗：%1$s</string>
+    <string name="auto_task_cron">Cron 表達式（分 時 日 月 週）</string>
+    <string name="auto_task_cron_invalid">Cron 表達式無效</string>
+    <string name="auto_task_comment">腳本備註</string>
+    <string name="auto_task_script">腳本</string>
+    <string name="auto_task_header">請求頭 (JSON)</string>
+    <string name="auto_task_jslib">JS 函式庫</string>
+    <string name="auto_task_concurrent_rate">並發速率</string>
+    <string name="auto_task_cookie_jar">Cookie 容器</string>
+    <string name="auto_task_notify_title">任務通知</string>
+    <string name="auto_task_notify_content">%1$s</string>
+    <string name="auto_task_book_update_title">%1$s 有更新</string>
+    <string name="auto_task_book_update_content">新章節：%1$d  最新：%2$s</string>
+    <string name="auto_task_book_update_content_count">新章節：%1$d</string>
 </resources>

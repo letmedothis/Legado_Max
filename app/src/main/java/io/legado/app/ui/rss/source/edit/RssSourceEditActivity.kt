@@ -30,12 +30,14 @@ import io.legado.app.lib.theme.backgroundColor
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.code.CodeEditActivity
+import io.legado.app.ui.code.CodeEditLauncher
 import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.ui.login.SourceLoginActivity
 import io.legado.app.ui.qrcode.QrCodeResult
 import io.legado.app.ui.rss.source.debug.RssSourceDebugActivity
 import io.legado.app.ui.widget.dialog.UrlOptionDialog
 import io.legado.app.ui.widget.dialog.CookieViewerDialog
+import io.legado.app.ui.widget.dialog.SourceInfoDialog
 import io.legado.app.ui.widget.dialog.VariableDialog
 import io.legado.app.ui.widget.keyboard.KeyboardToolPop
 import io.legado.app.ui.widget.text.EditEntity
@@ -77,6 +79,15 @@ class RssSourceEditActivity :
     private val listEntities: ArrayList<EditEntity> = ArrayList()
     private val webViewEntities: ArrayList<EditEntity> = ArrayList()
     private val startEntities: ArrayList<EditEntity> = ArrayList()
+
+    // 进行中的保存数量。保存入口有「保存/调试/登录/源变量」多个，用计数而不是布尔量：
+    // 并发发起时先完成的一次不能把守卫提前解除，否则另一次保存还在写库就允许退出，
+    // 协程随 Activity 销毁被取消 → 数据丢失。所有读写都在主线程。
+    private var pendingSaveCount = 0
+
+    // 进入编辑页时加载的订阅源引用。save() 成功后 viewModel.rssSource 会被替换为新对象，
+    // 以此区分"本次会话确实保存过"与"未修改直接返回"，避免后者误触发调用方刷新。
+    private var initialSource: RssSource? = null
     private val selectDoc = registerForActivityResult(HandleFileContract()) {
         it.uri?.let { uri ->
             if (uri.isContentScheme()) {
@@ -98,6 +109,7 @@ class RssSourceEditActivity :
         softKeyboardTool.attachToWindow(window)
         initView()
         viewModel.initData(intent) {
+            initialSource = viewModel.rssSource
             upSourceView(viewModel.rssSource)
             // 处理从源内容查询界面跳转来的定位请求
             val tabKey = intent.getStringExtra("tabKey")
@@ -115,7 +127,29 @@ class RssSourceEditActivity :
         }
     }
 
+    /**
+     * 长代码截断开关在"其他设置"里切换后，回到本页时刷新列表让超长字段
+     * 在"截断预览 ↔ 全文"间切换（与书源编辑页同机制）。
+     * 仅对比开关值、变化时整体重 bind：bind 的 unchanged 优化会跳过未受影响字段，成本可忽略。
+     */
+    override fun onResume() {
+        super.onResume()
+        val truncateEnabled = AppConfig.sourceEditTruncateLongText
+        if (truncateOnLastResume != null && truncateOnLastResume != truncateEnabled) {
+            adapter.notifyDataSetChanged()
+        }
+        truncateOnLastResume = truncateEnabled
+    }
+
+    // 上次可见时的截断开关值；null 表示尚未走过 onResume，不参与比较
+    private var truncateOnLastResume: Boolean? = null
+
     override fun finish() {
+        if (pendingSaveCount > 0) {
+            // 保存正在进行中，阻止退出，避免协程被取消导致数据丢失
+            toastOnUi(R.string.save_ing)
+            return
+        }
         val source = getRssSource()
         if (!source.equal(viewModel.rssSource ?: RssSource())) {
             alert(R.string.exit) {
@@ -126,7 +160,78 @@ class RssSourceEditActivity :
                 }
             }
         } else {
+            // 兜底：已保存过但结果没能送达调用方时补设 RESULT_OK（如保存完成后界面被系统回收），
+            // 未修改直接返回时保持默认 RESULT_CANCELED，避免误触发调用方刷新
+            if (viewModel.rssSource !== initialSource) {
+                setResult(RESULT_OK)
+            }
             super.finish()
+        }
+    }
+
+    /**
+     * 保存闸门：所有会写库的入口（保存/调试/登录/设置源变量）统一先经过这里。
+     *
+     * 检测待保存地址是否命中列表中"另一条"已存在的订阅源——命中则弹覆盖警告，
+     * 用户确认后才真正保存，取消则中止。sourceUrl 是主键，未改地址时命中的就是本条源自身，
+     * 无覆盖风险，直接放行不查询。
+     */
+    private fun saveSource(source: RssSource, onSuccess: ((RssSource) -> Unit)? = null) {
+        val url = source.sourceUrl
+        val originalUrl = viewModel.rssSource?.sourceUrl
+        if (url.isBlank() || url == originalUrl) {
+            performSave(source, onSuccess)
+            return
+        }
+        // 经 ViewModel 的 execute 链（协程写在 VM 内，UI 不直连 DAO）：block 默认在 IO 上跑、回调回 Main；
+        // Coroutine 对 CancellationException 直接重抛、且仅在 scope 活跃时派发回调，取消不会被当作错误
+        viewModel.execute { viewModel.findByUrl(url) }
+            .onSuccess { existing ->
+                // 回调在 Main 且 Coroutine 仅在 scope 活跃时派发；为保险仍防一道销毁守卫
+                if (isFinishing || isDestroyed) return@onSuccess
+                if (existing != null) {
+                    // 回收站停用时覆盖等于永久丢弃，弹窗补不可恢复提醒
+                    val binHint = if (AppConfig.sourceRecycleBinEnabled) "" else
+                        "\n\n" + getString(R.string.overwrite_irrecoverable_hint)
+                    alert(R.string.rss_source_url_duplicate_title) {
+                        setMessage(
+                            getString(
+                                R.string.rss_source_url_duplicate_cover_msg,
+                                existing.sourceName.ifBlank { url }
+                            ) + binHint
+                        )
+                        positiveButton(R.string.overwrite) { performSave(source, onSuccess) }
+                        negativeButton(R.string.cancel)
+                    }
+                } else {
+                    performSave(source, onSuccess)
+                }
+            }
+            .onError {
+                // 检测本身绝不能阻断保存：查询异常走此分支照常保存
+                if (isFinishing || isDestroyed) return@onError
+                performSave(source, onSuccess)
+            }
+    }
+
+    /**
+     * 真正执行保存。所有保存入口经 saveSource 闸门确认后走到这里：
+     * 保存期间保持 pendingSaveCount > 0（阻止退出导致协程被取消），
+     * 成功回调与 finally 只结算一次，成功回调先扣减再触发，保证内部 finish() 不被守卫拦下。
+     */
+    private fun performSave(source: RssSource, onSuccess: ((RssSource) -> Unit)? = null) {
+        pendingSaveCount++
+        var settled = false
+        fun settle(savedSource: RssSource?) {
+            if (settled) return
+            settled = true
+            pendingSaveCount--
+            if (savedSource != null) {
+                onSuccess?.invoke(savedSource)
+            }
+        }
+        viewModel.save(source, { settle(null) }) { savedSource ->
+            settle(savedSource)
         }
     }
 
@@ -149,14 +254,18 @@ class RssSourceEditActivity :
     private val textEditLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             val data = result.data
-            val text = data?.getStringExtra("text")
+            val text = CodeEditLauncher.readText(data)
             val fieldKey = data?.getStringExtra("fieldKey")
-            val tabKey = data?.getStringExtra("tabKey")
             val cursorPosition = data?.getIntExtra("cursorPosition", -1) ?: -1
-            
-            if (!text.isNullOrEmpty() && !fieldKey.isNullOrEmpty()) {
+
+            // text 为 null 表示"内容没改"（只回传定位参数）；空串是"用户把字段清空了"，
+            // 必须当一次修改回写，否则清空操作会被静默丢弃
+            if (text != null && !fieldKey.isNullOrEmpty()) {
                 updateEditEntityValue(fieldKey, text, cursorPosition)
-            } else if (!text.isNullOrEmpty()) {
+            } else if (!fieldKey.isNullOrEmpty()) {
+                // 内容未变，只定位到该字段
+                updateEditEntityValue(fieldKey, null, cursorPosition)
+            } else if (text != null) {
                 val view = window.decorView.findFocus()
                 if (view is EditText) {
                     view.setText(text)
@@ -176,7 +285,7 @@ class RssSourceEditActivity :
             val currentText = view.text.toString()
             val fieldKey = view.getTag(R.id.tag) as? String ?: ""
             val intent = Intent(this, CodeEditActivity::class.java).apply {
-                putExtra("text", currentText)
+                CodeEditLauncher.putText(this, currentText)
                 putExtra("title", hint)
                 putExtra("cursorPosition", view.selectionStart)
                 putExtra("sourceType", "rssSource")
@@ -210,7 +319,7 @@ class RssSourceEditActivity :
      */
     private fun openFullEdit(editEntity: EditEntity) {
         val intent = Intent(this, CodeEditActivity::class.java).apply {
-            putExtra("text", editEntity.value ?: "")
+            CodeEditLauncher.putText(this, editEntity.value ?: "")
             putExtra("title", editEntity.hint)
             putExtra("cursorPosition", 0)
             putExtra("sourceType", "rssSource")
@@ -222,14 +331,14 @@ class RssSourceEditActivity :
     }
 
     /**
-     * 更新指定字段的值
-     * 根据字段标识找到对应的实体并更新其值
-     * 
+     * 更新指定字段的值并定位到该字段。
+     * 按字段标识在所有板块里查找（全屏编辑内部可切换板块，不能只按当前 Tab 找）。
+     *
      * @param fieldKey 字段标识，如 "sourceName", "ruleContent"
-     * @param value 新的值
+     * @param value 新的值；为 null 表示内容未变，只定位不回写
      * @param cursorPosition 光标位置（可选）
      */
-    private fun updateEditEntityValue(fieldKey: String, value: String, cursorPosition: Int = -1) {
+    private fun updateEditEntityValue(fieldKey: String, value: String?, cursorPosition: Int = -1) {
         val allEntities = listOf(
             sourceEntities to 0,
             startEntities to 1,
@@ -238,55 +347,83 @@ class RssSourceEditActivity :
         )
 
         for ((entities, tabPosition) in allEntities) {
-            val entity = entities.find { it.key == fieldKey }
-            if (entity != null) {
-                entity.value = value
+            val entity = entities.find { it.key == fieldKey } ?: continue
+            value?.let { entity.value = it }
 
-                if (binding.tabLayout.selectedTabPosition != tabPosition) {
-                    binding.tabLayout.selectTab(binding.tabLayout.getTabAt(tabPosition))
+            if (binding.tabLayout.selectedTabPosition != tabPosition) {
+                binding.tabLayout.selectTab(binding.tabLayout.getTabAt(tabPosition))
+            }
+            if (adapter.editEntities !== entities) {
+                swapEditEntities(entities)
+            }
+            binding.recyclerView.post {
+                // P4: 用增量更新替代 notifyDataSetChanged
+                adapter.notifyItemRangeChanged(0, adapter.editEntities.size)
+                scrollToFieldAndUpdate(entity, value, cursorPosition)
+            }
+            return
+        }
+    }
+
+    private fun scrollToFieldAndUpdate(entity: EditEntity, value: String?, cursorPosition: Int) {
+        val position = adapter.editEntities.indexOf(entity)
+        if (position < 0) return
+        val layoutManager = binding.recyclerView.layoutManager
+        if (layoutManager is LinearLayoutManager) {
+            layoutManager.scrollToPositionWithOffset(position, 0)
+        } else {
+            binding.recyclerView.scrollToPosition(position)
+        }
+        // 超长字段处于截断预览（只读）态，只滚动定位：
+        // 不能把全文灌回预览控件，也不能获焦（预览控件已禁用）
+        if (RssSourceEditAdapter.isPreview(entity)) {
+            return
+        }
+        // 双层 post 确保布局完成后再获焦，避免 onBindViewHolder.clearFocus() 冲突
+        binding.recyclerView.post {
+            binding.recyclerView.post {
+                // position 是 post 之前算好的；期间若用户切了 Tab（列表已整体替换），
+                // 这个位置对应的已是别的字段，回写会污染别的字段，必须重新校验
+                if (adapter.editEntities.getOrNull(position) !== entity) return@post
+                val viewHolder = binding.recyclerView.findViewHolderForAdapterPosition(position)
+                if (viewHolder is RssSourceEditAdapter.EditTextViewHolder) {
+                    val editText = viewHolder.binding.editText
+                    value?.let {
+                        if (editText.text.toString() != it) {
+                            editText.setText(it)
+                        }
+                    }
+                    editText.requestFocus()
+                    val pos = if (cursorPosition >= 0) {
+                        cursorPosition.coerceAtMost(editText.text.length)
+                    } else 0
+                    if (editText.text.isNotEmpty()) {
+                        editText.setSelection(pos)
+                    }
                 }
-                if (adapter.editEntities !== entities) {
-                    adapter.editEntities = entities
-                }
-                binding.recyclerView.post {
-                    // P4: 用增量更新替代 notifyDataSetChanged
-                    adapter.notifyItemRangeChanged(0, adapter.editEntities.size)
-                    scrollToFieldAndUpdate(entity, value, cursorPosition)
-                }
-                return
             }
         }
     }
-    
-    private fun scrollToFieldAndUpdate(entity: EditEntity, value: String, cursorPosition: Int) {
-        val position = adapter.editEntities.indexOf(entity)
-        if (position >= 0) {
-            val layoutManager = binding.recyclerView.layoutManager
-            if (layoutManager is LinearLayoutManager) {
-                layoutManager.scrollToPositionWithOffset(position, 0)
-            } else {
-                binding.recyclerView.scrollToPosition(position)
-            }
-            // 双层 post 确保布局完成后再获焦，避免 onBindViewHolder.clearFocus() 冲突
-            binding.recyclerView.post {
-                binding.recyclerView.post {
-                    // 超长字段处于截断预览模式，只滚动定位，
-                    // 不能把全文灌回预览控件，也不能获焦（控件不可聚焦）
-                    if ((entity.value?.length ?: 0) > RssSourceEditAdapter.PREVIEW_MAX_CHARS) {
-                        return@post
-                    }
-                    val viewHolder = binding.recyclerView.findViewHolderForAdapterPosition(position)
-                    if (viewHolder is RssSourceEditAdapter.EditTextViewHolder) {
-                        val editText = viewHolder.binding.editText
-                        editText.setText(value)
-                        editText.requestFocus()
-                        val pos = if (cursorPosition in 0 ..< value.length) cursorPosition else 0
-                        if (value.isNotEmpty()) {
-                            editText.setSelection(pos)
-                        }
-                    }
-                }
-            }
+
+    /**
+     * 切换 Adapter 当前持有的编辑列表，并按新旧长度差异发出对应通知。
+     *
+     * 只发 notifyItemRangeChanged 而不处理长度增减，会让 RecyclerView 记录的条目数与 Adapter
+     * 不一致（换到更短的列表时尤其明显），触发 Inconsistency detected 一类崩溃，
+     * 因此列表替换必须走这里统一收口。
+     */
+    private fun swapEditEntities(entities: ArrayList<EditEntity>) {
+        val oldSize = adapter.editEntities.size
+        adapter.editEntities = entities
+        val newSize = entities.size
+        if (newSize > oldSize) {
+            adapter.notifyItemRangeChanged(0, oldSize)
+            adapter.notifyItemRangeInserted(oldSize, newSize - oldSize)
+        } else if (newSize < oldSize) {
+            adapter.notifyItemRangeChanged(0, newSize)
+            adapter.notifyItemRangeRemoved(newSize, oldSize - newSize)
+        } else {
+            adapter.notifyItemRangeChanged(0, newSize)
         }
     }
 
@@ -317,12 +454,13 @@ class RssSourceEditActivity :
             binding.tabLayout.selectTab(binding.tabLayout.getTabAt(tabPosition))
         }
         if (adapter.editEntities !== entities) {
-            adapter.editEntities = entities
+            swapEditEntities(entities)
         }
         binding.recyclerView.post {
             // P4: 用增量更新替代 notifyDataSetChanged
             adapter.notifyItemRangeChanged(0, adapter.editEntities.size)
-            scrollToFieldAndUpdate(entity, entity.value ?: "", -1)
+            // 只是定位，不把值回写控件（value 传 null）
+            scrollToFieldAndUpdate(entity, null, -1)
         }
     }
 
@@ -332,18 +470,18 @@ class RssSourceEditActivity :
 
             R.id.menu_edit_json -> showSourceJsonEdit()
 
-            R.id.menu_save -> viewModel.save(getRssSource()) {
+            R.id.menu_save -> saveSource(getRssSource()) {
                 setResult(RESULT_OK)
                 finish()
             }
 
-            R.id.menu_debug_source -> viewModel.save(getRssSource()) { source ->
+            R.id.menu_debug_source -> saveSource(getRssSource()) { source ->
                 startActivity<RssSourceDebugActivity> {
                     putExtra("key", source.sourceUrl)
                 }
             }
 
-            R.id.menu_login -> viewModel.save(getRssSource()) {
+            R.id.menu_login -> saveSource(getRssSource()) {
                 startActivity<SourceLoginActivity> {
                     putExtra("type", "rssSource")
                     putExtra("key", it.sourceUrl)
@@ -364,6 +502,7 @@ class RssSourceEditActivity :
             )
 
             R.id.menu_log -> showDialogFragment<AppLogDialog>()
+            R.id.menu_source_info -> showSourceInfo()
             R.id.menu_help -> showHelp("rssRuleHelp")
             R.id.menu_view_cookie -> showDialogFragment(CookieViewerDialog(getRssSource().sourceUrl))
         }
@@ -389,6 +528,15 @@ class RssSourceEditActivity :
         binding.recyclerView.setItemViewCacheSize(15)
         binding.recyclerView.recycledViewPool.setMaxRecycledViews(0, 15)
         binding.recyclerView.recycledViewPool.setMaxRecycledViews(1, 10)
+        // 关闭条目动画：列表内容按 Tab 整体替换，条目身份（字段）完全变掉，动画没有信息量。
+        // 保留默认 DefaultItemAnimator 会有两个代价：
+        // 1) notifyItemRangeChanged 触发 change 动画，RecyclerView 会为被更新的位置另建 ViewHolder
+        //    并把旧 ViewHolder 挂进动画队列；下一次 notify/scroll 与动画回调交错时，
+        //    DefaultItemAnimator 会对仍处于 attached 状态的 View 调 recycle，
+        //    抛 IllegalArgumentException: Scrapped or attached views may not be recycled（Tab 切换/保存后闪退）。
+        // 2) 另建 ViewHolder 会让 bind() 里的"key/value 未变则跳过 setText"优化失效（新 holder 无历史记录），
+        //    长文本又会全文重新排版，Tab 切换反而更慢。
+        binding.recyclerView.itemAnimator = null
         // 预览模式（超长文本截断显示）的字段被点击时打开全屏编辑
         adapter.onRequestFullEdit = { entity -> openFullEdit(entity) }
         val createSpanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -443,23 +591,14 @@ class RssSourceEditActivity :
 
     private fun setEditEntities(tabPosition: Int?) {
         // P4: 用增量更新替代 notifyDataSetChanged
-        val oldSize = adapter.editEntities.size
-        when (tabPosition) {
-            1 -> adapter.editEntities = startEntities
-            2 -> adapter.editEntities = listEntities
-            3 -> adapter.editEntities = webViewEntities
-            else -> adapter.editEntities = sourceEntities
-        }
-        val newSize = adapter.editEntities.size
-        if (newSize > oldSize) {
-            adapter.notifyItemRangeChanged(0, oldSize)
-            adapter.notifyItemRangeInserted(oldSize, newSize - oldSize)
-        } else if (newSize < oldSize) {
-            adapter.notifyItemRangeChanged(0, newSize)
-            adapter.notifyItemRangeRemoved(newSize, oldSize - newSize)
-        } else {
-            adapter.notifyItemRangeChanged(0, newSize)
-        }
+        swapEditEntities(
+            when (tabPosition) {
+                1 -> startEntities
+                2 -> listEntities
+                3 -> webViewEntities
+                else -> sourceEntities
+            }
+        )
         binding.recyclerView.scrollToPosition(0)
         window.decorView.rootView.clearFocus()
     }
@@ -647,7 +786,7 @@ class RssSourceEditActivity :
     }
 
     private fun setSourceVariable() {
-        viewModel.save(getRssSource()) { source ->
+        saveSource(getRssSource()) { source ->
             lifecycleScope.launch {
                 val comment =
                     source.getDisplayVariableComment("源变量可在js中通过source.getVariable()获取")
@@ -737,6 +876,24 @@ class RssSourceEditActivity :
                 }
             }
         }
+    }
+
+    /**
+     * 展示源信息：排序编号、最后更新时间、代码行数、整个源所占的文件大小。
+     * 代码行数取各规则字段内容的实际行数之和，文件大小取序列化 JSON 的字节数。
+     */
+    private fun showSourceInfo() {
+        val source = getRssSource()
+        val raw = GSON.toJson(source)
+        showDialogFragment(
+            SourceInfoDialog().apply {
+                sourceName = source.sourceName
+                customOrder = source.customOrder
+                lastUpdateTime = source.lastUpdateTime
+                codeLines = SourceInfoDialog.countSourceCodeLines(raw)
+                fileSize = raw.toByteArray(Charsets.UTF_8).size.toLong()
+            }
+        )
     }
 
     private fun showSourceJsonEdit() {

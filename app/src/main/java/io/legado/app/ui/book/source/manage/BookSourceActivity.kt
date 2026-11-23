@@ -1,8 +1,10 @@
 package io.legado.app.ui.book.source.manage
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.Menu
 import android.view.MenuItem
 import android.view.SubMenu
@@ -27,20 +29,23 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.databinding.ActivityBookSourceBinding
 import io.legado.app.databinding.DialogEditTextBinding
-import io.legado.app.help.DirectLinkUpload
-
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.lib.dialogs.alert
+import io.legado.app.lib.theme.eInkGrayscale
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.lib.theme.primaryTextColor
 import io.legado.app.model.CheckSource
 import io.legado.app.model.Debug
+import io.legado.app.model.jsSource.JsSourceTemplate
+import io.legado.app.model.jsSource.JsSourceUpsert
+import io.legado.app.ui.code.CodeEditActivity
+import io.legado.app.ui.code.CodeEditLauncher
 import io.legado.app.ui.association.ImportBookSourceDialog
 import io.legado.app.ui.association.ImportUrlDialogHelper
 import io.legado.app.ui.book.search.SearchActivity
-import io.legado.app.ui.book.search.SearchScope
 import io.legado.app.ui.book.source.debug.BookSourceDebugActivity
 import io.legado.app.ui.book.source.edit.BookSourceEditActivity
+import io.legado.app.ui.book.source.edit.BookSourceEditLauncher
 import io.legado.app.ui.browser.WebViewActivity
 import io.legado.app.ui.config.CheckSourceConfig
 import io.legado.app.ui.file.HandleFileContract
@@ -80,11 +85,13 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 书源管理界面
  */
-class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceViewModel>(),
+class BookSourceActivity :
+    VMBaseActivity<ActivityBookSourceBinding, BookSourceViewModel>(),
     PopupMenu.OnMenuItemClickListener,
     BookSourceAdapter.CallBack,
     SelectActionBar.CallBack,
@@ -120,10 +127,35 @@ class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceV
             showDialogFragment(ImportBookSourceDialog(uri.toString()))
         }
     }
+
+    // 「新建 JS 书源」：用全屏代码编辑器写脚本，保存时走 JsSourceUpsert（提取 config + 校验函数契约）
+    private val jsSourceEditor = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val script = CodeEditLauncher.readText(result.data) ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            runCatching { JsSourceUpsert.save(script) }
+                .onSuccess { source ->
+                    toastOnUi(R.string.success)
+                    // 新建完成直接进代码编辑页，用户可以接着调整脚本
+                    startActivity<CodeEditActivity> {
+                        putExtra(CodeEditActivity.EXTRA_JS_SOURCE_URL, source.bookSourceUrl)
+                    }
+                }
+                .onFailure { error ->
+                    toastOnUi(
+                        getString(R.string.js_source_save_failed)
+                            .format(error.localizedMessage.orEmpty()),
+                    )
+                    AppLog.put("新建JS书源失败:${error.localizedMessage}", error)
+                }
+        }
+    }
     private val exportDir = registerForActivityResult(HandleFileContract()) {
-ExportResultHandler.handleExportResult(this, it, { text ->
-sendToClip(text)
-}, StringUtils.BOOK_SOURCE)
+        ExportResultHandler.handleExportResult(this, it, { text ->
+            sendToClip(text)
+        }, StringUtils.BOOK_SOURCE)
     }
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         locateSourceUrl = intent.getStringExtra("locateSourceUrl")
@@ -172,11 +204,20 @@ sendToClip(text)
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_add_book_source -> startActivity<BookSourceEditActivity>()
+            R.id.menu_add_js_source -> jsSourceEditor.launch(
+                Intent(this, CodeEditActivity::class.java).apply {
+                    CodeEditLauncher.putText(this, JsSourceTemplate.NEW_SOURCE)
+                    putExtra("title", getString(R.string.js_source_new))
+                    putExtra("languageName", "source.js")
+                    putExtra("cursorPosition", 0)
+                },
+            )
+
             R.id.menu_import_qr -> qrResult.launch()
             R.id.menu_group_manage -> showDialogFragment<GroupManageDialog>()
             R.id.menu_import_local -> importDoc.launch {
                 mode = HandleFileContract.FILE
-                allowExtensions = arrayOf("txt", "json")
+                allowExtensions = arrayOf("txt", "json", "js")
             }
 
             R.id.menu_import_onLine -> showImportDialog()
@@ -294,7 +335,6 @@ sendToClip(text)
         searchView.setOnQueryTextListener(this)
     }
 
-
     private fun upBookSource(searchKey: String? = null) {
         sourceFlowJob?.cancel()
         sourceFlowJob = lifecycleScope.launch {
@@ -341,7 +381,8 @@ sendToClip(text)
                     data.sortedWith(
                         compareBy<BookSourcePart> { getSourceHost(it.bookSourceUrl) == "#" }
                             .thenBy { getSourceHost(it.bookSourceUrl) }
-                            .thenByDescending { it.lastUpdateTime })
+                            .thenByDescending { it.lastUpdateTime },
+                    )
                 } else if (isSortAscending) {
                     when (sort) {
                         BookSourceSort.Weight -> data.sortedBy { it.weight }
@@ -385,7 +426,7 @@ sendToClip(text)
                 }
             }.flowWithLifecycleAndDatabaseChange(
                 lifecycle,
-                table = AppDatabase.BOOK_SOURCE_TABLE_NAME
+                table = AppDatabase.BOOK_SOURCE_TABLE_NAME,
             ).catch {
                 AppLog.put("书源界面更新书源出错", it)
             }.flowOn(IO).conflate().collect { data ->
@@ -395,7 +436,8 @@ sendToClip(text)
                     adapter.setItems(data, adapter.diffItemCallback, !Debug.isChecking)
                 }
                 itemTouchCallback.isCanDrag =
-                    sort == BookSourceSort.Default && !isGroupSourcesByDomain
+                    sort == BookSourceSort.Default &&
+                    !isGroupSourcesByDomain
                 tryLocateSource(data)
                 delay(500)
             }
@@ -432,13 +474,12 @@ sendToClip(text)
         super.onPause()
     }
 
-
     private fun initLiveDataGroup() {
         lifecycleScope.launch {
             appDb.bookSourceDao.flowGroups()
                 .flowWithLifecycleAndDatabaseChange(
                     lifecycle,
-                    table = AppDatabase.BOOK_SOURCE_TABLE_NAME
+                    table = AppDatabase.BOOK_SOURCE_TABLE_NAME,
                 )
                 .conflate()
                 .distinctUntilChanged()
@@ -453,7 +494,7 @@ sendToClip(text)
             appDb.bookGroupDao.flowSelect()
                 .flowWithLifecycleAndDatabaseChange(
                     lifecycle,
-                    table = AppDatabase.BOOK_GROUP_TABLE_NAME
+                    table = AppDatabase.BOOK_GROUP_TABLE_NAME,
                 )
                 .conflate()
                 .distinctUntilChanged()
@@ -507,14 +548,14 @@ sendToClip(text)
                 adapter,
                 searchView.query?.toString(),
                 isSortAscending,
-                sort
+                sort,
             ) { file, name ->
                 exportDir.launch {
                     mode = HandleFileContract.EXPORT
                     fileData = HandleFileContract.FileData(
                         name,
                         file,
-                        "application/json"
+                        "application/json",
                     )
                 }
             }
@@ -523,7 +564,7 @@ sendToClip(text)
                 adapter,
                 searchView.query?.toString(),
                 isSortAscending,
-                sort
+                sort,
             ) { file, name ->
                 share(file)
             }
@@ -559,7 +600,7 @@ sendToClip(text)
             neutralButton(R.string.check_source_config)
             cancelButton()
         }
-        //手动设置监听 避免点击打开校验设置后对话框关闭
+        // 手动设置监听 避免点击打开校验设置后对话框关闭
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
             showDialogFragment<CheckSourceConfig>()
         }
@@ -623,7 +664,9 @@ sendToClip(text)
     private fun upGroupMenu() = groupMenu?.transaction { menu ->
         menu.removeGroup(R.id.source_group)
         groups.forEach {
-            menu.add(R.id.source_group, Menu.NONE, Menu.NONE, it)
+            // 分组名是用户自定义的（可能带表情符号），且这个下拉是 AppCompat 自己开的窗口，
+            // 挂不了整层灰阶，只能把标题本身按灰阶绘制（见 CharSequence.eInkGrayscale）
+            menu.add(R.id.source_group, Menu.NONE, Menu.NONE, it.eInkGrayscale())
         }
     }
 
@@ -651,7 +694,7 @@ sendToClip(text)
                     startActivity<WebViewActivity> {
                         putExtra("url", url)
                     }
-                }
+                },
             )
             customView { alertBinding.root }
             okButton {
@@ -686,7 +729,7 @@ sendToClip(text)
             adapter.notifyItemRangeChanged(
                 0,
                 adapter.itemCount,
-                bundleOf(Pair("checkSourceMessage", null))
+                bundleOf(Pair("checkSourceMessage", null)),
             )
             groups.forEach { group ->
                 if (group.contains("失效") && searchView.query.isEmpty()) {
@@ -706,13 +749,13 @@ sendToClip(text)
                         adapter.notifyItemRangeChanged(
                             0,
                             adapter.itemCount,
-                            bundleOf(Pair("checkSourceMessage", null))
+                            bundleOf(Pair("checkSourceMessage", null)),
                         )
                     } else {
                         adapter.notifyItemRangeChanged(
                             firstItem,
                             lastItem + 1,
-                            bundleOf(Pair("checkSourceMessage", null))
+                            bundleOf(Pair("checkSourceMessage", null)),
                         )
                     }
                     if (!Debug.isChecking) {
@@ -743,10 +786,8 @@ sendToClip(text)
             .upCountView(adapter.selection.size, adapter.itemCount)
     }
 
-    override fun getSourceHost(origin: String): String {
-        return hostMap.getOrPut(origin) {
-            NetworkUtils.getSubDomainOrNull(origin) ?: "#"
-        }
+    override fun getSourceHost(origin: String): String = hostMap.getOrPut(origin) {
+        NetworkUtils.getSubDomainOrNull(origin) ?: "#"
     }
 
     override fun onQueryTextChange(newText: String?): Boolean {
@@ -756,9 +797,7 @@ sendToClip(text)
         return false
     }
 
-    override fun onQueryTextSubmit(query: String?): Boolean {
-        return false
-    }
+    override fun onQueryTextSubmit(query: String?): Boolean = false
 
     override fun del(bookSource: BookSourcePart) {
         alert(R.string.draw) {
@@ -770,9 +809,15 @@ sendToClip(text)
         }
     }
 
+    /**
+     * 打开书源编辑。
+     *
+     * JS 书源（mainJs 非空）没有规则字段可填，直接进代码编辑页；普通书源仍进规则编辑页。
+     * mainJs 不在 BookSourcePart 视图里，所以这里查一次库再决定（IO 线程，避免阻塞列表）。
+     */
     override fun edit(bookSource: BookSourcePart) {
-        startActivity<BookSourceEditActivity> {
-            putExtra("sourceUrl", bookSource.bookSourceUrl)
+        lifecycleScope.launch {
+            BookSourceEditLauncher.open(this@BookSourceActivity, bookSource.bookSourceUrl)
         }
     }
 
@@ -828,5 +873,4 @@ sendToClip(text)
             Debug.debugMessageMap.clear()
         }
     }
-
 }

@@ -30,21 +30,21 @@ import io.legado.app.lib.prefs.ColorPreference
 import io.legado.app.lib.prefs.fragment.PreferenceFragment
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.model.analyzeRule.AnalyzeUrl
-import io.legado.app.ui.config.BubbleManageActivity
 import io.legado.app.ui.config.ConfigActivity
 import io.legado.app.ui.config.ConfigTag
-import io.legado.app.ui.config.NavigationBarManageActivity
 import io.legado.app.ui.config.ShareNoteTemplateManageActivity
-import io.legado.app.ui.config.TopBarManageActivity
+import io.legado.app.ui.config.bubble.BubbleManageActivity
+import io.legado.app.ui.config.navigationbar.NavigationBarManageActivity
+import io.legado.app.ui.config.topbar.TopBarManageActivity
 import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.ui.config.theme.manage.ThemeManageActivity
-import io.legado.app.ui.config.theme.legacy.appTheme.ApplicationThemeActivity
+import io.legado.app.ui.config.theme.application.ApplicationThemeActivity
 import io.legado.app.ui.widget.number.NumberPickerDialog
 import io.legado.app.ui.widget.seekbar.SeekBarChangeListener
 import io.legado.app.utils.ColorUtils
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.MD5Utils
-import io.legado.app.utils.applyTint
+import io.legado.app.utils.applyTopBarTint
 import io.legado.app.utils.applyNavigationBarPadding
 import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getPrefInt
@@ -162,7 +162,9 @@ class ThemeConfigFragment :
     override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
         menuInflater.inflate(R.menu.theme_config, menu)
         updateThemeModeMenuItem(menu)
-        menu.applyTint(requireContext())
+        // 与页面顶栏标题同色（见 Menu.applyTopBarTint）：此前按主题取色，日夜切换图标
+        // 会在浅色顶栏上停留成白色，和标题对不上
+        menu.applyTopBarTint(requireContext())
     }
 
     /**
@@ -212,6 +214,14 @@ class ThemeConfigFragment :
             PreferKey.transparentStatusBar -> recreateActivities()
             PreferKey.immNavigationBar -> recreateActivities()
             PreferKey.bookshelfIconStyle -> recreateActivities()
+            PreferKey.enableEInk -> {
+                // 墨水屏渲染开关：色板按当前日夜重新推导，随后重建界面生效
+                listView.post {
+                    ThemeConfig.applyTheme(requireContext())
+                    recreateActivities()
+                }
+            }
+
             PreferKey.cPrimary,
             PreferKey.cAccent,
             PreferKey.cBackground,

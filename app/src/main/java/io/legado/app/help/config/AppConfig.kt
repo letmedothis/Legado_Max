@@ -53,7 +53,23 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     var editTheme = appCtx.getPrefInt(PreferKey.editTheme, 0)
     var editThemeDark = appCtx.getPrefInt(PreferKey.editThemeDark, 0)
     var editTemeAuto = appCtx.getPrefBoolean(PreferKey.editTemeAuto)
-    var isEInkMode = appCtx.getPrefString(PreferKey.themeMode) == "3"
+
+    init {
+        // 旧版把墨水屏当作「主题模式」取值 "3" 存过；该选项已移除，迁移为
+        // 「启用墨水屏渲染」开关 + 亮色模式，尽量保留原有观感
+        if (appCtx.getPrefString(PreferKey.themeMode) == "3") {
+            appCtx.putPrefBoolean(PreferKey.enableEInk, true)
+            appCtx.putPrefString(PreferKey.themeMode, "1")
+        }
+    }
+
+    /**
+     * 墨水屏渲染开关（默认关闭）。
+     *
+     * 与 [themeMode] 解耦：不再是一种主题模式，开启后无论日间还是夜间模式都套用墨水屏渲染，
+     * 具体色板由 [ThemeConfig.applyTheme] 按当前日夜分别给出。
+     */
+    var isEInkMode = appCtx.getPrefBoolean(PreferKey.enableEInk, false)
 
     // ==================== 点击区域动作配置 ====================
     // 九宫格点击区域: TL(左上) TC(中上) TR(右上)
@@ -73,6 +89,29 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     // ==================== 主题与界面配置 ====================
     var themeMode = appCtx.getPrefString(PreferKey.themeMode, "0")
     var useDefaultCover = appCtx.getPrefBoolean(PreferKey.useDefaultCover, false)
+
+    // ==================== 新版发现 / 新版订阅 ====================
+
+    /** 发现主界面显示新版（源选择行 + 分类标签 + 内容列表） */
+    var exploreModernPage: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.exploreModernPage, false)
+        set(value) = appCtx.putPrefBoolean(PreferKey.exploreModernPage, value)
+
+    /** 订阅主界面显示新版（源选择行 + 分类标签 + 文章列表） */
+    var rssModernPage: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.rssModernPage, false)
+        set(value) = appCtx.putPrefBoolean(PreferKey.rssModernPage, value)
+
+    /** 新版发现上次选中的书源 */
+    var modernExploreSourceUrl: String?
+        get() = appCtx.getPrefString(PreferKey.exploreModernSourceUrl)
+        set(value) = appCtx.putPrefString(PreferKey.exploreModernSourceUrl, value)
+
+    /** 新版订阅上次选中的订阅源 */
+    var modernRssSourceUrl: String?
+        get() = appCtx.getPrefString(PreferKey.rssModernSourceUrl)
+        set(value) = appCtx.putPrefString(PreferKey.rssModernSourceUrl, value)
+
     var optimizeRender = CanvasRecorderFactory.isSupport &&
         appCtx.getPrefBoolean(PreferKey.optimizeRender, false)
     var recordLog = appCtx.getPrefBoolean(PreferKey.recordLog)
@@ -126,6 +165,9 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     var showBoardLine = appCtx.getPrefInt(PreferKey.showBoardLine, 1)
     var adaptSpecialStyle = appCtx.getPrefBoolean(PreferKey.adaptSpecialStyle, true)
 
+    // 阅读时保留正文原文里的空行（默认关闭，入口在阅读菜单的「设置」面板）
+    var keepBlankLine = appCtx.getPrefBoolean(PreferKey.keepBlankLine, false)
+
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         when (key) {
             PreferKey.editFontScale -> editFontScale = appCtx.getPrefInt(PreferKey.editFontScale, 16)
@@ -134,11 +176,12 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             PreferKey.editAutoComplete -> editAutoComplete = appCtx.getPrefBoolean(PreferKey.editAutoComplete, true)
             PreferKey.showBoardLine -> showBoardLine = appCtx.getPrefInt(PreferKey.showBoardLine, 1)
             PreferKey.adaptSpecialStyle -> adaptSpecialStyle = appCtx.getPrefBoolean(PreferKey.adaptSpecialStyle, true)
+            PreferKey.keepBlankLine -> keepBlankLine = appCtx.getPrefBoolean(PreferKey.keepBlankLine, false)
 
-            PreferKey.themeMode -> {
-                themeMode = appCtx.getPrefString(PreferKey.themeMode, "0")
-                isEInkMode = themeMode == "3"
-            }
+            PreferKey.themeMode -> themeMode = appCtx.getPrefString(PreferKey.themeMode, "0")
+
+            PreferKey.enableEInk ->
+                isEInkMode = appCtx.getPrefBoolean(PreferKey.enableEInk, false)
 
             PreferKey.clickActionTL ->
                 clickActionTL =
@@ -183,6 +226,10 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             PreferKey.useZhLayout ->
                 ReadBookConfig.useZhLayout =
                     appCtx.getPrefBoolean(PreferKey.useZhLayout)
+
+            PreferKey.allowPunctAtLineStart ->
+                ReadBookConfig.allowPunctAtLineStart =
+                    appCtx.getPrefBoolean(PreferKey.allowPunctAtLineStart)
 
             PreferKey.userAgent -> userAgent = getPrefUserAgent()
 
@@ -246,7 +293,6 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         get() = when (themeMode) {
             "1" -> false
             "2" -> true
-            "3" -> false
             else -> sysConfiguration.isNightMode
         }
         set(value) {
@@ -254,7 +300,6 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
                 // 同步刷新本地缓存，保证同栈内 initNightMode() 读到正确目标模式，
                 // 避免缓存滞后触发错误/多余的 AppCompat 模式切换重建
                 themeMode = if (value) "2" else "1"
-                isEInkMode = false
                 appCtx.putPrefString(PreferKey.themeMode, themeMode)
             }
         }
@@ -891,6 +936,16 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     val showAddToShelfAlert get() = appCtx.getPrefBoolean(PreferKey.showAddToShelfAlert, true)
 
+    /** 阅读达到设定时长后自动加入书架，默认关闭。 */
+    var autoAddShelfEnabled
+        get() = appCtx.getPrefBoolean(PreferKey.autoAddShelfEnabled, false)
+        set(value) = appCtx.putPrefBoolean(PreferKey.autoAddShelfEnabled, value)
+
+    /** 读到该时长（分钟）后自动加入书架，未设置时按 3 分钟，至少 1 分钟。 */
+    var autoAddShelfMinMinutes
+        get() = appCtx.getPrefInt(PreferKey.autoAddShelfMinMinutes, 3).coerceAtLeast(1)
+        set(value) = appCtx.putPrefInt(PreferKey.autoAddShelfMinMinutes, value)
+
     val ignoreAudioFocus get() = appCtx.getPrefBoolean(PreferKey.ignoreAudioFocus, false)
 
     var pauseReadAloudWhilePhoneCalls
@@ -904,6 +959,23 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         set(value) = appCtx.putPrefBoolean(PreferKey.autoBackup, value)
 
     val autoCheckNewBackup get() = appCtx.getPrefBoolean(PreferKey.autoCheckNewBackup, true)
+
+    /** 恢复前自动生成快照，默认开启。 */
+    val preRestoreSnapshot get() = appCtx.getPrefBoolean(PreferKey.preRestoreSnapshot, true)
+
+    /**
+     * 恢复方式，持久化保存："merge"（默认，只补不删）/ "replace"（覆盖）。
+     *
+     * 作为默认值直接用于恢复流程，不再每次恢复弹窗询问。
+     */
+    val restorePolicyKey: String
+        get() = appCtx.getPrefString(PreferKey.restorePolicy, "merge") ?: "merge"
+
+    /** 整包加密，默认关闭（保留手动解压查看能力）。 */
+    val backupEncrypt get() = appCtx.getPrefBoolean(PreferKey.backupEncrypt, false)
+
+    /** 保留的备份份数（按设备分组）；0 表示不限制，保持旧版可无限备份的行为。 */
+    val backupKeepCount get() = appCtx.getPrefInt(PreferKey.backupKeepCount, 0)
 
     val defaultHomePage get() = appCtx.getPrefString(PreferKey.defaultHomePage, "bookshelf") ?: "bookshelf"
 
@@ -1040,7 +1112,7 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         }
 
     var sourceRecycleBinEnabled: Boolean
-        get() = appCtx.getPrefBoolean(PreferKey.sourceRecycleBinEnabled, false)
+        get() = appCtx.getPrefBoolean(PreferKey.sourceRecycleBinEnabled, true)
         set(value) {
             appCtx.putPrefBoolean(PreferKey.sourceRecycleBinEnabled, value)
         }
@@ -1057,10 +1129,28 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefInt(PreferKey.sourceEditMaxLine, value)
         }
 
+    /**
+     * 书源编辑页超长字段截断预览开关，默认关闭。
+     * 默认直接显示全文，方便直接查看/编辑；开启后才启用截断预览（只读），
+     * 代价是超大文本字段的 Tab 切换会退回全文排版，可能卡顿。
+     */
+    var sourceEditTruncateLongText: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.sourceEditTruncateLongText, false)
+        set(value) {
+            appCtx.putPrefBoolean(PreferKey.sourceEditTruncateLongText, value)
+        }
+
     var audioPlayUseWakeLock: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.audioPlayWakeLock)
         set(value) {
             appCtx.putPrefBoolean(PreferKey.audioPlayWakeLock, value)
+        }
+
+    /**  音频边播放边缓存：开启后播放的音频会写进书籍音频缓存目录（听完即可离线），默认关闭  **/
+    var audioPlayCacheEnabled: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.audioPlayCache)
+        set(value) {
+            appCtx.putPrefBoolean(PreferKey.audioPlayCache, value)
         }
 
     var brightnessVwPos: Boolean

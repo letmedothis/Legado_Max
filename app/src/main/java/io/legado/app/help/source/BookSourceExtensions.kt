@@ -7,10 +7,8 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.rule.ExploreKind
 import io.legado.app.data.entities.rule.FlexChildStyle
-import io.legado.app.ui.main.explore.ExploreAdapter.Companion.exploreInfoMapList
 import io.legado.app.utils.ACache
 import io.legado.app.utils.GSON
-import io.legado.app.utils.InfoMap
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.isJsonArray
@@ -29,17 +27,11 @@ private val mutexMap by lazy { hashMapOf<String, Mutex>() }
 private val exploreKindsMap by lazy { ConcurrentHashMap<String, List<ExploreKind>>() }
 private val aCache by lazy { ACache.get("explore") }
 
-private fun BookSource.getExploreKindsKey(): String {
-    return MD5Utils.md5Encode(bookSourceUrl + exploreUrl)
-}
+private fun BookSource.getExploreKindsKey(): String = MD5Utils.md5Encode(bookSourceUrl + exploreUrl)
 
-private fun BookSourcePart.getExploreKindsKey(): String {
-    return getBookSource()!!.getExploreKindsKey()
-}
+private fun BookSourcePart.getExploreKindsKey(): String = getBookSource()!!.getExploreKindsKey()
 
-suspend fun BookSourcePart.exploreKinds(): List<ExploreKind> {
-    return getBookSource()!!.exploreKinds()
-}
+suspend fun BookSourcePart.exploreKinds(): List<ExploreKind> = getBookSource()!!.exploreKinds()
 
 suspend fun BookSource.exploreKinds(): List<ExploreKind> {
     val exploreKindsKey = getExploreKindsKey()
@@ -56,32 +48,38 @@ suspend fun BookSource.exploreKinds(): List<ExploreKind> {
             kotlin.runCatching {
                 val ruleStr = when {
                     exploreUrl.startsWith("@js:", true) -> {
-                        aCache.getAsString(exploreKindsKey)?.takeIf { it.isNotBlank() } ?: run {
-                            val exploreInfoMap = exploreInfoMapList[bookSourceUrl] ?: InfoMap(bookSourceUrl).also {
-                                exploreInfoMapList.put(bookSourceUrl, it)
+                        val exploreInfoMap = obtainExploreInfoMap(bookSourceUrl)
+                        aCache.getAsString(exploreKindsKey)
+                            ?.takeIf { it.isNotBlank() && exploreInfoMap.hasPersisted() }
+                            ?: run {
+                                runScriptWithContext {
+                                    evalJS(exploreUrl.substring(4)) {
+                                        put("infoMap", exploreInfoMap)
+                                    }.toString().trim()
+                                }.also {
+                                    aCache.put(exploreKindsKey, it)
+                                    // 分类 JS 的 infoMap 副作用必须立即持久化：
+                                    // 结果缓存在 aCache（writer 重启后不再执行），若 infoMap 不落盘，
+                                    // 进程重启后 reader 会读到空 map（如 JSON.parse(infoMap['_maps']) 报
+                                    // Unexpected token: u）
+                                    exploreInfoMap.saveNow()
+                                }
                             }
-                            runScriptWithContext {
-                                evalJS(exploreUrl.substring(4)) {
-                                    put("infoMap", exploreInfoMap)
-                                }.toString().trim()
-                            }.also {
-                                aCache.put(exploreKindsKey, it)
-                            }
-                        }
                     }
                     exploreUrl.startsWith("<js>", true) -> {
-                        aCache.getAsString(exploreKindsKey)?.takeIf { it.isNotBlank() } ?: run {
-                            val exploreInfoMap = exploreInfoMapList[bookSourceUrl] ?: InfoMap(bookSourceUrl).also {
-                                exploreInfoMapList.put(bookSourceUrl, it)
+                        val exploreInfoMap = obtainExploreInfoMap(bookSourceUrl)
+                        aCache.getAsString(exploreKindsKey)
+                            ?.takeIf { it.isNotBlank() && exploreInfoMap.hasPersisted() }
+                            ?: run {
+                                runScriptWithContext {
+                                    evalJS(exploreUrl.substring(4, exploreUrl.lastIndexOf("<"))) {
+                                        put("infoMap", exploreInfoMap)
+                                    }.toString().trim()
+                                }.also {
+                                    aCache.put(exploreKindsKey, it)
+                                    exploreInfoMap.saveNow()
+                                }
                             }
-                            runScriptWithContext {
-                                evalJS(exploreUrl.substring(4, exploreUrl.lastIndexOf("<"))) {
-                                    put("infoMap", exploreInfoMap)
-                                }.toString().trim()
-                            }.also {
-                                aCache.put(exploreKindsKey, it)
-                            }
-                        }
                     }
                     else -> exploreUrl
                 }
@@ -93,9 +91,9 @@ suspend fun BookSource.exploreKinds(): List<ExploreKind> {
                             type = ExploreKind.Type.html,
                             style = FlexChildStyle(
                                 layout_flexBasisPercent = 1F,
-                                layout_wrapBefore = true
-                            )
-                        )
+                                layout_wrapBefore = true,
+                            ),
+                        ),
                     )
                 } else if (ruleStr.isJsonArray()) {
                     GSON.fromJsonArray<ExploreKind>(ruleStr).getOrThrow().let {
@@ -140,12 +138,10 @@ fun BookSource.exploreKindsJson(): String {
         ?: ""
 }
 
-fun BookSource.getBookType(): Int {
-    return when (bookSourceType) {
-        BookSourceType.file -> BookType.text or BookType.webFile
-        BookSourceType.image -> BookType.image
-        BookSourceType.audio -> BookType.audio
-        BookSourceType.video -> BookType.video
-        else -> BookType.text
-    }
+fun BookSource.getBookType(): Int = when (bookSourceType) {
+    BookSourceType.file -> BookType.text or BookType.webFile
+    BookSourceType.image -> BookType.image
+    BookSourceType.audio -> BookType.audio
+    BookSourceType.video -> BookType.video
+    else -> BookType.text
 }

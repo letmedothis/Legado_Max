@@ -10,6 +10,7 @@ import android.util.DisplayMetrics
 import android.util.LruCache
 import androidx.annotation.Keep
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.graphics.ColorUtils as AndroidXColorUtils
 import androidx.core.graphics.toColorInt
 import io.legado.app.R
 import io.legado.app.constant.AppLog
@@ -17,6 +18,8 @@ import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
 import io.legado.app.constant.Theme
 import io.legado.app.help.DefaultData
+import io.legado.app.lib.theme.EInkRender
+import io.legado.app.lib.theme.ThemeStateStore
 import io.legado.app.lib.theme.ThemeStore
 import io.legado.app.lib.theme.ThemeTransition
 import io.legado.app.model.BookCover
@@ -71,6 +74,9 @@ object ThemeConfig {
 
     /** 连续编辑（颜色选择器、滑条等）的重建合并窗口：把一串修改合并成一次重建 */
     private const val recreateEditDelay = 500L
+
+    /** [AppConfig.themeMode] 的「跟随系统」取值，见 `R.array.theme_mode_v` 与 `theme_mode` */
+    private const val THEME_MODE_SYSTEM = "0"
 
     /** 已排队广播的延迟，-1 表示当前没有排队，见 [notifyRecreate] */
     private var recreatePendingDelay = -1L
@@ -133,11 +139,14 @@ object ThemeConfig {
         return requested == night
     }
 
-    fun getTheme() = when {
-        AppConfig.isEInkMode -> Theme.EInk
-        AppConfig.isNightTheme -> Theme.Dark
-        else -> Theme.Light
-    }
+    /**
+     * 当前基础主题（日/夜）。
+     *
+     * 墨水屏渲染不再是独立主题：它只覆盖色板与交互（见 [AppConfig.isEInkMode]），
+     * 日/夜的 XML 主题与 `values-night` 资源限定符仍由这里决定，
+     * 因此墨水屏渲染在夜间同样走暗色资源，而不是永远当作白天。
+     */
+    fun getTheme() = if (AppConfig.isNightTheme) Theme.Dark else Theme.Light
 
     fun isDarkTheme(): Boolean = getTheme() == Theme.Dark
 
@@ -161,13 +170,23 @@ object ThemeConfig {
         initNightMode()
     }
 
+    /**
+     * 把夜间模式设置同步给 AppCompat。
+     *
+     * 「跟随系统」必须真的交给 AppCompat 跟随（[AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM]），
+     * 不能按"此刻系统的昼夜"固化成 YES/NO：调色板走 [AppConfig.isNightTheme] 的实时系统值，
+     * 而 XML/主题资源（`values-night` 限定符、`android.R.attr.textColorPrimary` 等）走 AppCompat 的
+     * 默认夜间模式。一旦固化，系统昼夜翻转后就会出现"背景/调色板跟随了、字体颜色没跟随"
+     * （浅底浅字、黑底黑字），且重建窗口也救不回来——新窗口仍按固化模式取资源。
+     */
     private fun initNightMode() {
-        val targetMode =
-            if (AppConfig.isNightTheme) {
-                AppCompatDelegate.MODE_NIGHT_YES
-            } else {
-                AppCompatDelegate.MODE_NIGHT_NO
-            }
+        val targetMode = when {
+            AppConfig.themeMode == THEME_MODE_SYSTEM ->
+                AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+
+            AppConfig.isNightTheme -> AppCompatDelegate.MODE_NIGHT_YES
+            else -> AppCompatDelegate.MODE_NIGHT_NO
+        }
         AppCompatDelegate.setDefaultNightMode(targetMode)
     }
 
@@ -213,8 +232,7 @@ object ThemeConfig {
             }
         }
         if (path.endsWith(".9.png")) {
-            val bgDrawable = BitmapUtils.decodeNinePatchDrawable(path)
-            return bgDrawable
+            return BitmapUtils.decodeNinePatchDrawable(path)?.withEInkFilter()
         }
         val bgImgBlu = when (themeMode) {
             Theme.Light -> context.getPrefInt(PreferKey.bgImageBlurring, 0)
@@ -227,9 +245,22 @@ object ThemeConfig {
         val bgImage = BitmapUtils
             .decodeBitmap(path, safeWidth, safeHeight)
         if (bgImgBlu == 0) {
-            return bgImage?.toDrawable(context.resources)
+            return bgImage?.toDrawable(context.resources)?.withEInkFilter()
         }
-        return bgImage?.stackBlur(bgImgBlu)?.toDrawable(context.resources)
+        return bgImage?.stackBlur(bgImgBlu)?.toDrawable(context.resources)?.withEInkFilter()
+    }
+
+    /**
+     * 墨水屏渲染下的背景图滤镜（不开启时返回原 Drawable，并清掉可能残留的旧滤镜）。
+     *
+     * 滤镜挂在 Drawable 实例上而不是把位图重画一遍：`BitmapDrawable.setColorFilter` 存的是
+     * state 里的 Paint，`constantState?.newDrawable()?.mutate()` 会连着 Paint 一起复制，
+     * 所以 [getCachedBgImage] 取出的副本、以及主界面 content_container 的玻璃采样副本都带着滤镜，
+     * 每帧不需要再加一次离屏合成。签名里带了墨水屏开关（见 [getBackgroundSignature]），
+     * 缓存不会在开关两态之间混用。
+     */
+    private fun Drawable.withEInkFilter(): Drawable = apply {
+        colorFilter = EInkRender.androidFilterOrNull()
     }
 
     // ==================== 背景图进程级缓存（消除重建时的纯色闪烁） ====================
@@ -243,7 +274,7 @@ object ThemeConfig {
 
     /**
      * 计算当前主题背景的签名，取图逻辑与 [getBgImage] 保持一致。
-     * 纳入主题模式（日/夜）、背景路径、文件最后修改时间与大小、模糊强度，
+     * 纳入主题模式（日/夜）、背景路径、文件最后修改时间与大小、模糊强度与**墨水屏渲染开关**，
      * 任一变化都会使签名不同而触发重新解码。
      * 未配置背景图、或配置的图片文件不存在时返回 null（此时应显示纯色底，
      * 不得使用占位图）。
@@ -251,31 +282,156 @@ object ThemeConfig {
     fun getBackgroundSignature(context: Context): String? {
         val night = AppConfig.isNightTheme
         val prefKey = if (night) PreferKey.bgImageN else PreferKey.bgImage
-        val rawPath = context.getPrefString(prefKey).orEmpty()
-        if (rawPath.isBlank()) return null
-        // 与 getBgImage 相同：在线背景需先落到缓存文件，仅文件名的需拼接完整路径，
-        // 绝对路径须为真实存在的文件，否则视为无背景图
-        val path = if (rawPath.startsWith("http")) {
-            val filePath = FileUtils.getPath(context.externalFiles, prefKey, getUrlToFile(rawPath))
-            filePath.takeIf { FileUtils.exist(it) }
-        } else if (!rawPath.contains(File.separator)) {
-            val filePath = FileUtils.getPath(context.externalFiles, prefKey, rawPath)
-            filePath.takeIf { FileUtils.exist(it) }
-        } else {
-            rawPath.takeIf { File(it).isFile }
-        }
-        if (path == null) return null
+        val path = resolveBgImagePath(context) ?: return null
         val blurring = context.getPrefInt(
             if (night) PreferKey.bgImageNBlurring else PreferKey.bgImageBlurring,
             0,
         )
         val file = File(path)
-        return "bg:$prefKey:${file.absolutePath}:${file.lastModified()}:${file.length()}:$blurring"
+        return "bg:$prefKey:${file.absolutePath}:${file.lastModified()}:${file.length()}:$blurring:${AppConfig.isEInkMode}"
+    }
+
+    /**
+     * 解析当前日/夜主题下窗口背景图（主界面壁纸）的真实文件路径。
+     * 与 [getBgImage] 同一套规则：在线背景需先落到缓存文件，仅文件名的需拼接完整路径，
+     * 绝对路径须为真实存在的文件，否则视为无背景图。
+     */
+    fun resolveBgImagePath(context: Context): String? {
+        val prefKey = if (AppConfig.isNightTheme) PreferKey.bgImageN else PreferKey.bgImage
+        val rawPath = context.getPrefString(prefKey).orEmpty()
+        if (rawPath.isBlank()) return null
+        return when {
+            rawPath.startsWith("http") ->
+                FileUtils
+                    .getPath(context.externalFiles, prefKey, getUrlToFile(rawPath))
+                    .takeIf { FileUtils.exist(it) }
+            !rawPath.contains(File.separator) ->
+                FileUtils
+                    .getPath(context.externalFiles, prefKey, rawPath)
+                    .takeIf { FileUtils.exist(it) }
+            else -> rawPath.takeIf { File(it).isFile }
+        }
+    }
+
+    /** 背景图亮度采样尺寸：只需判断整体偏亮还是偏暗，24x24 足够而解码开销可忽略 */
+    private const val bgLuminanceSampleSize = 24
+
+    /**
+     * 居中裁切采样时的高度比例下限。
+     *
+     * 顶部/底栏这类"宽条"容器上，窄高图按宽高比算出来的可见条带可能只剩一两行采样像素，
+     * 平均值会随图片内容抖动；取个下限保证采样面足够大。
+     */
+    private const val cropBandMinFraction = 0.2f
+
+    /**
+     * 图片采样结果：平均亮度与平均色。
+     *
+     * 同一趟解码同时算出两者——"图是深是浅"与"图是什么颜色"是同一个采样，
+     * 分成两次开流既浪费也容易让两处结论不一致。
+     */
+    private class ImageSample(val luminance: Float, val averageColor: Int)
+
+    /** 采样失败（图片损坏/解不出来）的占位：亮度取负值，[getImageLuminance] 据此返回 null */
+    private val failedImageSample = ImageSample(-1f, 0)
+
+    /** 图片签名（路径 + 修改时间 + 大小 + 裁切比例）→ 采样结果。容量按日/夜与前后两张图留余量 */
+    private val bgSampleCache = object : LruCache<String, ImageSample>(8) {}
+
+    /**
+     * 解码缩略图并采样平均亮度与平均色；结果按路径 + 修改时间 + 大小 + 裁切比例缓存，失败也缓存。
+     *
+     * 这类图会在顶栏重组热路径上被反复问到，不缓存就会每次重新开流解码。
+     *
+     * @param cropAspectRatio 非空且为正时，只统计**居中裁切**成该宽高比的那条横向区域
+     *   （见 [getImageAverageColor] 的说明）；null 表示按整图统计。
+     */
+    private fun sampleImage(path: String, cropAspectRatio: Float?): ImageSample {
+        val file = File(path)
+        val key = "${file.absolutePath}|${file.lastModified()}|${file.length()}|${cropAspectRatio ?: 0f}"
+        bgSampleCache.get(key)?.let { return it }
+        val sample = kotlin.runCatching {
+            val bitmap = BitmapUtils
+                .decodeBitmap(path, bgLuminanceSampleSize, bgLuminanceSampleSize)
+                ?: return@runCatching failedImageSample
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width <= 0 || height <= 0) return@runCatching failedImageSample
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            bitmap.recycle()
+            // center-crop 显示时纵向露出的比例：可见高度 = 图片宽 / 目标宽高比
+            val bandFraction = cropAspectRatio
+                ?.takeIf { it > 0f }
+                ?.let { (width / it) / height }
+                ?.coerceIn(cropBandMinFraction, 1f)
+                ?: 1f
+            val bandHeight = (height * bandFraction + 0.5f).toInt().coerceIn(1, height)
+            val top = (height - bandHeight) / 2
+            var luminanceSum = 0.0
+            var red = 0L
+            var green = 0L
+            var blue = 0L
+            var count = 0
+            for (y in top until top + bandHeight) {
+                val rowStart = y * width
+                for (x in 0 until width) {
+                    val pixel = pixels[rowStart + x]
+                    luminanceSum += AndroidXColorUtils.calculateLuminance(pixel)
+                    red += Color.red(pixel)
+                    green += Color.green(pixel)
+                    blue += Color.blue(pixel)
+                    count++
+                }
+            }
+            ImageSample(
+                luminance = (luminanceSum / count).toFloat(),
+                averageColor = Color.rgb(
+                    (red / count).toInt(),
+                    (green / count).toInt(),
+                    (blue / count).toInt(),
+                ),
+            )
+        }.getOrDefault(failedImageSample)
+        bgSampleCache.put(key, sample)
+        return sample
+    }
+
+    /**
+     * 图片文件的平均亮度（0..1），解不出来时返回 null。
+     *
+     * 用于"压在图片上的文字该用深色还是浅色"（顶栏透明时压在主界面壁纸上）。
+     */
+    fun getImageLuminance(path: String): Float? = sampleImage(path, cropAspectRatio = null).luminance.takeIf { it >= 0f }
+
+    /**
+     * 图片文件的平均色（不含 alpha），解不出来时返回 null。
+     *
+     * 与 [getImageLuminance] 同一份采样。亮度只能回答"图是深是浅"；当这张图是**半透明压在半透明
+     * 底色上**时（顶栏壁纸就是这样），必须先按同一套透明度把两侧合成成一块颜色，才能判深浅。
+     *
+     * @param cropAspectRatio 非空时只统计居中裁切成该宽高比的区域。图片按 center-crop 铺开时四边
+     *   根本显示不出来，而宽图上下常带留白/黑边——按整图平均会把这些从不显示的区域算进去，
+     *   把"实际很亮"的图判成暗图（2026-10-12 的顶栏白字压浅底就是这个原因）。
+     *   传 null 表示按整图统计。
+     */
+    fun getImageAverageColor(path: String, cropAspectRatio: Float? = null): Int? = sampleImage(path, cropAspectRatio)
+        .takeIf { it.luminance >= 0f }
+        ?.averageColor
+
+    /**
+     * 窗口背景图（主界面壁纸）的平均亮度（0..1）；未配置背景图或解不出来时返回 null。
+     *
+     * 顶栏透明时文字与图标实际压在壁纸上，只按主题背景色判断深浅会在"浅色底 + 深色壁纸"
+     * 这类组合里取反（深色文字压深色壁纸），表现为顶栏文字/图标与底色撞色。
+     */
+    fun getBgImageLuminance(context: Context): Float? {
+        val path = resolveBgImagePath(context) ?: return null
+        return getImageLuminance(path)
     }
 
     /** 命中缓存返回独立副本（mutate），避免多窗口共享同一 Drawable 实例导致状态冲突 */
-    fun getCachedBgImage(signature: String): Drawable? =
-        bgDrawableCache.get(signature)?.constantState?.newDrawable()?.mutate()
+    fun getCachedBgImage(signature: String): Drawable? = bgDrawableCache.get(signature)?.constantState?.newDrawable()?.mutate()
 
     /** 缓存解码结果 */
     fun cacheBgImage(signature: String, drawable: Drawable) {
@@ -284,9 +440,8 @@ object ThemeConfig {
     }
 
     /** 最近一次应用的背景图（排除指定签名），供未命中缓存时作占位，返回独立副本 */
-    fun getLastBgImage(excludeSignature: String): Drawable? =
-        lastBgImage?.takeIf { it.first != excludeSignature }
-            ?.second?.constantState?.newDrawable()?.mutate()
+    fun getLastBgImage(excludeSignature: String): Drawable? = lastBgImage?.takeIf { it.first != excludeSignature }
+        ?.second?.constantState?.newDrawable()?.mutate()
 
     suspend fun upConfig() {
         addConfigs(DefaultData.themeConfigs)
@@ -624,11 +779,17 @@ object ThemeConfig {
     fun applyTheme(context: Context) = with(context) {
         when {
             AppConfig.isEInkMode -> {
+                // 墨水屏渲染：与日夜模式解耦，日间"纸白 + 墨黑"、夜间"墨黑底 + 浅灰字"，
+                // 对应主流墨水屏设备在自然光与前光（夜间）下的观感；纯色平面、无透明底栏，
+                // 不引入任何彩色。primary 取纸色（供 XML 主题按明度判定日/暗），accent 即"墨水"色。
+                val night = AppConfig.isNightTheme
+                val paper = if (night) 0xFF000000.toInt() else Color.WHITE
+                val ink = if (night) 0xFFC8C8C8.toInt() else Color.BLACK
                 ThemeStore.editTheme(this)
-                    .primaryColor(Color.WHITE)
-                    .accentColor(Color.BLACK)
-                    .backgroundColor(Color.WHITE)
-                    .bottomBackground(Color.WHITE)
+                    .primaryColor(paper)
+                    .accentColor(ink)
+                    .backgroundColor(paper)
+                    .bottomBackground(paper)
                     .transparentNavBar(false)
                     .apply()
             }
@@ -681,6 +842,9 @@ object ThemeConfig {
                     .apply()
             }
         }
+        // 色板已更新：让 Compose 侧的读色（LegadoTheme/CommonPageColors）立刻重组，
+        // 不依赖随后的重建窗口（跟随系统翻转、重建被判定为回声而跳过等场景）
+        ThemeStateStore.notifyThemeChanged()
     }
 
     fun clearBg(context: Context) {

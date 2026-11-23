@@ -35,6 +35,7 @@ import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.lib.prefs.fragment.PreferenceFragment
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.ui.about.AppLogDialog
+import io.legado.app.help.storage.RestorePolicy
 import io.legado.app.ui.config.backup.RestoreFileSelectorDialogFragment
 import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.ui.widget.dialog.BackupInfoDialog
@@ -43,6 +44,7 @@ import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.FileDoc
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.applyTint
+import io.legado.app.utils.applyTopBarTint
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.checkWrite
 import io.legado.app.utils.getPrefString
@@ -109,7 +111,7 @@ class BackupConfigFragment : PreferenceFragment(),
                 waitDialog.setText(getString(R.string.fvd_restoring))
                 waitDialog.show()
                 val task = Coroutine.async {
-                    Restore.restore(appCtx, uri) { itemName ->
+                    Restore.restore(appCtx, uri, currentRestorePolicy()) { itemName ->
                         updateWaitDialog(getString(R.string.restore), itemName)
                     }
                 }.onFinally {
@@ -134,6 +136,21 @@ class BackupConfigFragment : PreferenceFragment(),
                 editText.inputType =
                     InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_CLASS_TEXT
                 editText.setSelection(editText.text.length)
+            }
+        }
+        findPreference<EditTextPreference>(PreferKey.backupPassword)?.let { pref ->
+            // 值存在 LocalConfig（隔离在 local_plus），不进默认 prefs、也不进 config.xml 备份
+            pref.summary = backupPasswordSummary(LocalConfig.password)
+            pref.setOnBindEditTextListener { editText ->
+                editText.inputType =
+                    InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_CLASS_TEXT
+                editText.setText(LocalConfig.password ?: "")
+            }
+            pref.setOnPreferenceChangeListener { preference, value ->
+                val password = value?.toString()?.takeIf { it.isNotBlank() }
+                LocalConfig.password = password
+                (preference as EditTextPreference).summary = backupPasswordSummary(password)
+                false
             }
         }
         findPreference<EditTextPreference>(PreferKey.webDavDir)?.let {
@@ -180,7 +197,7 @@ class BackupConfigFragment : PreferenceFragment(),
 
     override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
         menuInflater.inflate(R.menu.backup_restore, menu)
-        menu.applyTint(requireContext())
+        menu.applyTopBarTint(requireContext())
     }
 
     override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
@@ -214,6 +231,13 @@ class BackupConfigFragment : PreferenceFragment(),
             PreferKey.webDavDeviceName -> upPreferenceSummary(key, getPrefString(key))
         }
     }
+
+    private fun backupPasswordSummary(password: String?): String =
+        if (password.isNullOrBlank()) {
+            getString(R.string.backup_password_unset)
+        } else {
+            "*".repeat(password.length.coerceIn(1, 12))
+        }
 
     private fun upPreferenceSummary(preferenceKey: String, value: String?) {
         val preference = findPreference<Preference>(preferenceKey) ?: return
@@ -446,11 +470,11 @@ class BackupConfigFragment : PreferenceFragment(),
             AppWebDav.downloadAndUnzipBackup(name)
         }.onSuccess {
             if (AppConfig.restoreShowSelector) {
-                showRestoreSelectorFromPath(Backup.backupPath)
+                showRestoreSelectorFromPath(Backup.backupPath, currentRestorePolicy())
             } else {
                 waitDialog.setText(getString(R.string.fvd_restoring))
                 val restoreTask = Coroutine.async {
-                    Restore.restoreLocked(Backup.backupPath) { itemName ->
+                    Restore.restoreLocked(Backup.backupPath, currentRestorePolicy()) { itemName ->
                         updateWaitDialog(getString(R.string.restore), itemName)
                     }
                 }.onFinally {
@@ -478,6 +502,9 @@ class BackupConfigFragment : PreferenceFragment(),
         }
     }
 
+    private fun currentRestorePolicy(): RestorePolicy =
+        RestorePolicy.fromKey(AppConfig.restorePolicyKey)
+
     /**
      * 显示恢复文件选择对话框
      * 解压ZIP并列出文件供用户选择
@@ -500,7 +527,7 @@ class BackupConfigFragment : PreferenceFragment(),
                     }
                 }
 
-                showRestoreSelectorFromPath(tempPath)
+                showRestoreSelectorFromPath(tempPath, currentRestorePolicy())
             } catch (e: Exception) {
                 waitDialog.dismiss()
                 AppLog.put("读取备份文件出错\n${e.localizedMessage}", e)
@@ -512,12 +539,15 @@ class BackupConfigFragment : PreferenceFragment(),
     /**
      * 从已解压的目录显示恢复文件选择器
      */
-    private fun showRestoreSelectorFromPath(tempPath: String) {
+    private fun showRestoreSelectorFromPath(
+        tempPath: String,
+        policy: RestorePolicy = currentRestorePolicy(),
+    ) {
         // 选择器自身有独立的进度弹窗，这里必须收起等待框，
         // 否则用户取消选择器后「读取备份文件…」会一直留在屏幕上
         waitDialog.dismiss()
         showDialogFragment(
-            RestoreFileSelectorDialogFragment.newInstance(tempPath)
+            RestoreFileSelectorDialogFragment.newInstance(tempPath, policy)
         )
     }
 

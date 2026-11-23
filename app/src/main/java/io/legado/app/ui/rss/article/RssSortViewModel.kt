@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  */
 class RssSortViewModel(
     private val repository: RssSortRepository = RssSortRepository.Default,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     var url: String? = null
@@ -32,9 +32,31 @@ class RssSortViewModel(
     var sourceName: String? = null
 
     fun initData(intent: Intent, onFinally: () -> Unit) {
+        initData(
+            sourceUrl = intent.getStringExtra("sourceUrl"),
+            onFinally = onFinally,
+            // Intent 未携带指定分类时保留当前分类：分类页内搜索会以 sortUrl=null 复用本页
+            // （singleTop 触发 onNewIntent），退出搜索返回时应仍显示进入搜索前的指定分类
+            sortUrl = intent.getStringExtra("sortUrl") ?: this.sortUrl,
+            searchKey = intent.getStringExtra("key"),
+        )
+    }
+
+    /**
+     * 初始化分类页数据。
+     * 带 Intent 入口（java.open("sort") 等指定分类/搜索词）与无 Intent 入口
+     * （新版订阅主界面按源切换，sortUrl/searchKey 留空）共用同一协程：
+     * 分类与搜索词在协程内统一赋值，避免异步初始化把外部同步写入的值覆盖掉。
+     */
+    fun initData(
+        sourceUrl: String?,
+        onFinally: () -> Unit,
+        sortUrl: String? = null,
+        searchKey: String? = null,
+    ) {
         viewModelScope.launch(ioDispatcher) {
             try {
-                url = intent.getStringExtra("sourceUrl")
+                url = sourceUrl
                 url?.let { key ->
                     rssSource = repository.getSourceByKey(key)
                     rssSource?.let {
@@ -43,8 +65,8 @@ class RssSortViewModel(
                         rssSource = RssSource(sourceUrl = key)
                     }
                 }
-                sortUrl = intent.getStringExtra("sortUrl") ?: sortUrl
-                searchKey = intent.getStringExtra("key")
+                this@RssSortViewModel.sortUrl = sortUrl
+                this@RssSortViewModel.searchKey = searchKey
             } finally {
                 withContext(Dispatchers.Main) { onFinally() }
             }

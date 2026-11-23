@@ -26,15 +26,12 @@ class RssSortViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule(StandardTestDispatcher())
 
-    private fun source(url: String, style: Int = 0, name: String = "") =
-        RssSource(sourceUrl = url, sourceName = name, articleStyle = style)
+    private fun source(url: String, style: Int = 0, name: String = "") = RssSource(sourceUrl = url, sourceName = name, articleStyle = style)
 
-    private fun record(record: String, origin: String) =
-        RssReadRecord(record = record, origin = origin)
+    private fun record(record: String, origin: String) = RssReadRecord(record = record, origin = origin)
 
     /** 注入与 Main 共享时钟的测试调度器，保证 advanceUntilIdle 收敛 body 队列 */
-    private fun newViewModel(repository: FakeRssSortRepository) =
-        RssSortViewModel(repository, StandardTestDispatcher(mainDispatcherRule.dispatcher.scheduler))
+    private fun newViewModel(repository: FakeRssSortRepository) = RssSortViewModel(repository, StandardTestDispatcher(mainDispatcherRule.dispatcher.scheduler))
 
     @Test
     fun `initData 加载已存在源并设置各字段`() = runTest(mainDispatcherRule.dispatcher) {
@@ -56,6 +53,29 @@ class RssSortViewModelTest {
         assertEquals("源A", viewModel.sourceName)
         assertEquals("源A", viewModel.rssSource?.sourceName)
         assertEquals("sort-2", viewModel.sortUrl)
+        assertEquals("关键字", viewModel.searchKey)
+        assertTrue("onFinally 未回调", done)
+    }
+
+    @Test
+    fun `initData 未携带 sortUrl 时保留已有分类`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeRssSortRepository().apply {
+            sources["url1"] = source("url1", name = "源A")
+        }
+        val viewModel = newViewModel(repository)
+        // 模拟已进入指定分类页（如 java.open("sort") 打开的热搜）
+        viewModel.sortUrl = "sort-specified"
+        val intent = mockk<Intent>().apply {
+            every { getStringExtra("sourceUrl") } returns "url1"
+            every { getStringExtra("sortUrl") } returns null
+            every { getStringExtra("key") } returns "关键字"
+        }
+        var done = false
+
+        viewModel.initData(intent) { done = true }
+        advanceUntilIdle()
+
+        assertEquals("sort-specified", viewModel.sortUrl)
         assertEquals("关键字", viewModel.searchKey)
         assertTrue("onFinally 未回调", done)
     }
@@ -186,8 +206,7 @@ private class FakeRssSortRepository : RssSortRepository {
         deletedArticles += sourceUrl
     }
 
-    override fun getRecords(origin: String?): List<RssReadRecord> =
-        if (origin == null) records else records.filter { it.origin == origin }
+    override fun getRecords(origin: String?): List<RssReadRecord> = if (origin == null) records else records.filter { it.origin == origin }
 
     override fun countRecords(origin: String?): Int = getRecords(origin).size
 

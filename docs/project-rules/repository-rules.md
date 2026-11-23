@@ -8,7 +8,7 @@
 - Room，`AppDatabase` 位于 `data/AppDatabase.kt`，全局单例 `appDb`（`data/appDb` 扩展属性）。
 - KSP 编译（不是 kapt）。schema 导出到 `app/schemas/`，**每次改表结构必须导出新 schema 并在 `DatabaseMigrations.kt` 登记迁移**。
 - DAO 在 `data/dao/`，Entity 在 `data/entities/`。表清单见 `data/README.md`。
-- 数据库版本号当前 **v100**，升级必须写 migration，禁止 fallbackToDestructiveMigration。
+- 数据库版本号见 `AppDatabase.kt` 的 `@Database` 声明，升级必须写 migration，禁止 fallbackToDestructiveMigration。
 
 ## 2. 现状（如实记录，别当范本照抄）
 

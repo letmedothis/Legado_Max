@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.os.Build
+import android.text.TextPaint
 import androidx.annotation.Keep
 import io.legado.app.help.PaintPool
 import io.legado.app.help.book.isImage
@@ -78,6 +79,24 @@ data class TextLine(
         }
     var textPage: TextPage = emptyTextPage
     var isLeftLine = true
+
+    /**
+     * 本行实际使用的文字画笔：宽度/高度/字体度量按它量，绘制也按它画，两者必须同源。
+     *
+     * 由 setTypeText 在创建行时写入（标题分段后的次行放缩放后的画笔）。
+     * 为 null 时按 isTitle 回退到 ChapterProvider 的首行标题/正文共享画笔，
+     * 图片行、HTML 行等不经 setTypeText 创建的行不受影响。
+     *
+     * 曾经的坑：绘制层只按 isTitle 取 ChapterProvider.titlePaint，次行量的是次行字号、
+     * 画的是首行字号，表现为「调次行缩放时字号不变、只有行距/字距在动」。
+     */
+    var lineTextPaint: TextPaint? = null
+
+    /**
+     * 是否是「分段后的标题」行：这些行之间用独立的标题行距（不跟随正文行距），
+     * 九宫格背景的上下撑开量也要按标题行距算，否则背景会按正文行距撑开、与文字行距不一致。
+     */
+    var useTitleLineSpacing: Boolean = false
 
     /**
      * 向行中添加文本列
@@ -237,11 +256,8 @@ data class TextLine(
      */
     @SuppressLint("NewApi")
     private fun fastDrawTextLine(view: ContentTextView, canvas: Canvas) {
-        val textPaint = if (isTitle) {
-            ChapterProvider.titlePaint
-        } else {
-            ChapterProvider.contentPaint
-        }
+        val textPaint = lineTextPaint
+            ?: if (isTitle) ChapterProvider.titlePaint else ChapterProvider.contentPaint
         val textColor = if (isReadAloud) {
             ReadBookConfig.textAccentColor
         } else {
@@ -261,7 +277,12 @@ data class TextLine(
             paint.wordSpacing = wordSpacing
         }
         val offsetX = if (atLeastApi35) letterSpacingHalf else extraLetterSpacingOffsetX
-        canvas.drawText(text, indentSize, text.length, startX + offsetX, lineBase - lineTop, paint)
+        val textX = startX + offsetX
+        val baseline = lineBase - lineTop
+        canvas.drawText(text, indentSize, text.length, textX, baseline, paint)
+        // 变细：用背景均色擦掉字心边缘。快画路径只服务"纯文本行"（checkFastDraw 已排除
+        // 带色块/图片/搜索命中的行），字后面就是页面背景，所以不需要列级的局部背景色
+        ChapterProvider.drawThinStroke(canvas, paint, isTitle, text, indentSize, text.length, textX, baseline)
         PaintPool.recycle(paint)
         for (i in columns.indices) {
             val column = columns[i] as TextColumn
@@ -633,7 +654,7 @@ data class TextLine(
     private fun drawCurrentSearchRange(canvas: Canvas, startX: Float, endX: Float) {
         val paint = PaintPool.obtain()
         paint.set(ChapterProvider.contentPaint)
-        paint.color = (0x33 shl 24) or (ReadBookConfig.textAccentColor and 0x00FFFFFF)
+        paint.color = ReadBookConfig.currentSearchHitBgColor
         paint.style = android.graphics.Paint.Style.FILL
         canvas.drawRoundRect(
             startX,
@@ -728,9 +749,11 @@ data class TextLine(
 
     /**
      * 当前行正文/标题实际使用的画笔，用于把间距（em）换算成像素、以及量取邻字墨迹。
+     * 优先取本行画笔（标题分段次行是缩放后的字号），回退才按 isTitle 取共享画笔。
      */
     private val stylePaint: Paint
-        get() = if (isTitle) ChapterProvider.titlePaint else ChapterProvider.contentPaint
+        get() = lineTextPaint
+            ?: if (isTitle) ChapterProvider.titlePaint else ChapterProvider.contentPaint
 
     /** 当前行字号，用于把背景图间距（em）换算成像素 */
     private val styleTextSize: Float get() = stylePaint.textSize
@@ -785,7 +808,12 @@ data class TextLine(
      * 与相邻行的背景相接，又不会压到上下行的字形。
      */
     private fun halfLineGap(): Float {
-        val lineGap = height * (ChapterProvider.lineSpacingExtra - 1f)
+        val spacing = if (useTitleLineSpacing) {
+            ChapterProvider.titleLineSpacing
+        } else {
+            ChapterProvider.lineSpacingExtra
+        }
+        val lineGap = height * (spacing - 1f)
         return if (lineGap > 0f) lineGap / 2f else 0f
     }
 
@@ -976,6 +1004,8 @@ data class TextLine(
          *   正数把背景向外撑大、离文字更远，负数向内收；与自动外扩叠加，所以"严格 + 正间距"也仍是
          *   用户主动往外撑。
          * 目标矩形放不下两侧边框时按比例收缩，避免短匹配 / 大间距时绘制区域失控。
+         * 行末/行首的角装饰溢出由排版期预留解决（见 TextChapterLayout 的 wrapEndBleed），
+         * 绘制层不做特殊处理。
          */
         fun drawNineSlice(
             bitmap: Bitmap,

@@ -3,27 +3,21 @@ package io.legado.app.ui.config.theme.manage.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -36,7 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -44,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import io.legado.app.R
 import io.legado.app.help.config.ThemeConfig
+import io.legado.app.ui.config.widget.ConfigEditDialogFrame
 import io.legado.app.utils.BitmapUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,99 +62,78 @@ fun ThemeEditDialog(
 ) {
     val config = draft ?: return
 
-    AlertDialog(
+    // 走统一外框：`AlertDialog` + 无上限的 `verticalScroll` 会被长表单顶出屏幕，
+    // 底部的「取消/确认」跟着被裁掉（小屏或放大字号时完全看不见）
+    ConfigEditDialogFrame(
+        title = stringResource(if (isNew) R.string.add_theme else R.string.edit_theme),
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (isNew) stringResource(R.string.add_theme) else stringResource(R.string.edit_theme),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                // 主题名称
-                OutlinedTextField(
-                    value = config.themeName,
-                    onValueChange = { name -> onUpdateDraft { cfg -> cfg.copy(themeName = name) } },
-                    label = { Text(stringResource(R.string.theme_name)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                )
+        onConfirm = onSave,
+        confirmEnabled = config.themeName.isNotBlank(),
+    ) {
+        // 主题名称
+        OutlinedTextField(
+            value = config.themeName,
+            onValueChange = { name -> onUpdateDraft { cfg -> cfg.copy(themeName = name) } },
+            label = { Text(stringResource(R.string.theme_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
-                // 主色调
-                ColorRow(
-                    title = stringResource(R.string.primary),
-                    hexColor = config.primaryColor,
-                    isAccent = false,
-                    onClick = { onColorClick("primaryColor", config.primaryColor) },
-                )
+        // 主色调
+        ColorRow(
+            title = stringResource(R.string.primary),
+            hexColor = config.primaryColor,
+            isAccent = false,
+            onClick = { onColorClick("primaryColor", config.primaryColor) },
+        )
 
-                // 强调色
-                ColorRow(
-                    title = stringResource(R.string.accent_color),
-                    hexColor = config.accentColor,
-                    isAccent = true,
-                    onClick = { onColorClick("accentColor", config.accentColor) },
-                )
+        // 强调色
+        ColorRow(
+            title = stringResource(R.string.accent_color),
+            hexColor = config.accentColor,
+            isAccent = true,
+            onClick = { onColorClick("accentColor", config.accentColor) },
+        )
 
-                // 背景色
-                ColorRow(
-                    title = stringResource(R.string.background_color),
-                    hexColor = config.backgroundColor,
-                    isAccent = false,
-                    onClick = { onColorClick("backgroundColor", config.backgroundColor) },
-                )
+        // 背景色
+        ColorRow(
+            title = stringResource(R.string.background_color),
+            hexColor = config.backgroundColor,
+            isAccent = false,
+            onClick = { onColorClick("backgroundColor", config.backgroundColor) },
+        )
 
-                // 底栏背景色
-                ColorRow(
-                    title = stringResource(R.string.bottom_background_color),
-                    hexColor = config.bottomBackground,
-                    isAccent = false,
-                    onClick = { onColorClick("bottomBackground", config.bottomBackground) },
-                )
+        // 底栏背景色
+        ColorRow(
+            title = stringResource(R.string.bottom_background_color),
+            hexColor = config.bottomBackground,
+            isAccent = false,
+            onClick = { onColorClick("bottomBackground", config.bottomBackground) },
+        )
 
-                // 导航栏颜色透明
-                SwitchRow(
-                    title = stringResource(R.string.top_bar_transparent),
-                    subtitle = stringResource(R.string.top_bar_transparent_hint),
-                    checked = config.transparentNavBar,
-                    onCheckedChange = { checked -> onUpdateDraft { cfg -> cfg.copy(transparentNavBar = checked) } },
-                )
+        // 导航栏颜色透明
+        SwitchRow(
+            title = stringResource(R.string.top_bar_transparent),
+            subtitle = stringResource(R.string.top_bar_transparent_hint),
+            checked = config.transparentNavBar,
+            onCheckedChange = { checked -> onUpdateDraft { cfg -> cfg.copy(transparentNavBar = checked) } },
+        )
 
-                // 背景图片
-                BackgroundImageRow(
-                    title = stringResource(R.string.background_image),
-                    path = config.backgroundImgPath,
-                    onClick = onSelectImage,
-                    onClear = { onUpdateDraft { cfg -> cfg.copy(backgroundImgPath = null, backgroundImgBlur = 0) } },
-                )
+        // 背景图片
+        BackgroundImageRow(
+            title = stringResource(R.string.background_image),
+            path = config.backgroundImgPath,
+            onClick = onSelectImage,
+            onClear = { onUpdateDraft { cfg -> cfg.copy(backgroundImgPath = null, backgroundImgBlur = 0) } },
+        )
 
-                // 背景图片虚化
-                OptionRow(
-                    title = stringResource(R.string.background_image_blurring),
-                    value = "${config.backgroundImgBlur}",
-                    onClick = { onBlurClick(config.backgroundImgBlur) },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onSave) {
-                Text(stringResource(R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
+        // 背景图片虚化
+        OptionRow(
+            title = stringResource(R.string.background_image_blurring),
+            value = "${config.backgroundImgBlur}",
+            onClick = { onBlurClick(config.backgroundImgBlur) },
+        )
+    }
 }
 
 /**
@@ -182,7 +155,6 @@ private fun ColorRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp),
@@ -192,7 +164,7 @@ private fun ColorRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -240,7 +212,6 @@ private fun OptionRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp),
@@ -250,7 +221,7 @@ private fun OptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -273,9 +244,10 @@ private fun OptionRow(
 }
 
 /**
- * 背景图片行：左边标题，中间缩略图预览（异步解码，失败显示占位块），右边文件名。
+ * 背景图片行：左边标题，中间缩略图预览（异步解码），右边文件名。
  *
  * 预览不做虚化渲染，仅用于确认已选图片；虚化值在应用主题时生效。
+ * 未选图片时不画占位框：空占位框会把行撑到 40dp 高，弹窗里看着像一段空白。
  */
 @Composable
 private fun BackgroundImageRow(
@@ -284,7 +256,7 @@ private fun BackgroundImageRow(
     onClick: () -> Unit,
     onClear: () -> Unit,
 ) {
-    // 在 IO 线程异步解码缩略图，避免阻塞主线程；解码失败或未选图时置空显示占位块
+    // 在 IO 线程异步解码缩略图，避免阻塞主线程；解码失败或未选图时置空
     val thumbnail: ImageBitmap? by produceState<ImageBitmap?>(initialValue = null, path) {
         value = withContext(Dispatchers.IO) {
             if (path.isNullOrBlank()) {
@@ -304,7 +276,6 @@ private fun BackgroundImageRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp),
@@ -314,7 +285,7 @@ private fun BackgroundImageRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -324,15 +295,15 @@ private fun BackgroundImageRow(
                 modifier = Modifier.weight(1f),
             )
 
-            // 缩略图预览：解码成功显示图片，否则显示灰色占位块
-            Box(
-                modifier = Modifier
-                    .size(width = 48.dp, height = 40.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                thumbnail?.let { image ->
+            // 缩略图预览：仅已选图片且解码成功时显示，行高与其它选项行一致
+            thumbnail?.let { image ->
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 26.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Image(
                         bitmap = image,
                         contentDescription = title,
@@ -342,9 +313,8 @@ private fun BackgroundImageRow(
                             .clip(RoundedCornerShape(4.dp)),
                     )
                 }
+                Spacer(Modifier.width(10.dp))
             }
-
-            Spacer(Modifier.width(10.dp))
 
             Text(
                 text = fileName ?: stringResource(R.string.select_image),
@@ -386,7 +356,6 @@ private fun SwitchRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
             .clip(RoundedCornerShape(8.dp)),
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,

@@ -72,6 +72,8 @@
     <string name="book_source">Book sources</string>
     <string name="book_source_manage">Sources management</string>
     <string name="book_source_manage_desc">Create/Import/Edit/Manage Book sources</string>
+    <string name="rss_source_manage">RSS source management</string>
+    <string name="rss_source_manage_desc">Create/Import/Edit/Manage RSS sources</string>
     <string name="setting">Settings</string>
     <string name="theme_setting">Theme settings</string>
     <string name="theme_setting_s">Some settings related to interface or color</string>
@@ -243,6 +245,7 @@
     <string name="replace_rule_invalid">Pattern rule is empty or does not conform the regex specification.</string>
     <string name="select_action">Selection action</string>
     <string name="select_all">Select all</string>
+    <string name="multi_select_count">Selected %1$d</string>
     <string name="selected">Selected %1$d</string>
     <string name="select_all_count">Select all(%1$d/%2$d)</string>
     <string name="select_cancel_count">Cancel select all(%1$d/%2$d)</string>
@@ -448,6 +451,10 @@
     <string name="sort_url">Sort url(sortUrl)</string>
     <string name="login_url">Log in url(loginUrl)</string>
     <string name="login_ui">Login UI(loginUi)</string>
+    <string name="login_ui_v2_render_error">Login UI failed to load. loginUi(state) must return {rows:[...]}. See logs.</string>
+    <string name="login_ui_v2_action_error">Login action failed: %1$s</string>
+    <string name="login_ui_v2_invalid_action">loginAction returned an invalid command object</string>
+    <string name="login_ui_v2_save_error">Failed to save login info</string>
     <string name="login_check_js">Login check js(loginCheckJs)</string>
     <string name="comment">Source comment(sourceComment)</string>
     <string name="r_search_url">Search url(url)</string>
@@ -517,6 +524,7 @@
 
     <string name="source_http_header">HTTP Header</string>
     <string name="debug_source">Debug source</string>
+    <string name="stop_debug">Stop Debug</string>
     <string name="import_by_qr_code">Import from QR code</string>
     <string name="share_selected_source">Share selected sources</string>
     <string name="scan_qr_code">Scan QR code</string>
@@ -538,6 +546,8 @@
     <string name="night_theme">Night Theme</string>
     <string name="eink_theme">E-Ink</string>
     <string name="eink_theme_desc">Optimization for E-ink devices</string>
+    <string name="enable_eink_render">Enable E-Ink rendering</string>
+    <string name="enable_eink_render_summary">Apply the E-Ink display style in both day and night mode. The UI and images turn grayscale, which costs extra rendering performance while scrolling</string>
     <string name="get_storage_per">requires storage permission</string>
     <string name="double_click_exit">Tap again to exit the program</string>
     <string name="import_book_per">Import local books requires storage permission</string>
@@ -775,6 +785,11 @@
     <string name="search_engine_rule">Search engine rule</string>
     <string name="filter">Filter</string>
     <string name="overwrite">Overwrite</string>
+    <string name="source_url_duplicate_title">Duplicate book source URL</string>
+    <string name="source_url_duplicate_cover_msg">A book source with the same URL "%1$s" already exists. Saving will overwrite it. Continue?</string>
+    <string name="rss_source_url_duplicate_title">Duplicate RSS source URL</string>
+    <string name="rss_source_url_duplicate_cover_msg">An RSS source with the same URL "%1$s" already exists. Saving will overwrite it. Continue?</string>
+    <string name="overwrite_irrecoverable_hint">The rule recycle bin is disabled. The overwritten source will be permanently deleted and cannot be restored.</string>
     <string name="delete_forever">Delete forever</string>
     <string name="more">More</string>
     <string name="service_starting">Starting service</string>
@@ -1067,6 +1082,7 @@
     <string name="sort_by_respondTime">Sort by respond time</string>
     <string name="search_content">Search content</string>
     <string name="rss_source_empty">Empty now!</string>
+    <string name="open_rss_source">Open %1$s</string>
     <string name="explore_empty">Empty now!</string>
     <string name="page_key_set_help">Focusing on the input box and pressing a physical key will automatically enter the value of the key, and multiple keys will be automatically separated by commas.</string>
     <string name="theme_name">Theme name</string>
@@ -1123,6 +1139,13 @@
     <string name="reverse_content">Reverse content</string>
     <string name="debug">Debug</string>
     <string name="source_used_api">Source Used API</string>
+    <string name="source_info">Source Info</string>
+    <string name="source_info_name">Name</string>
+    <string name="source_info_order">Sort Order</string>
+    <string name="source_info_update_time">Last Updated</string>
+    <string name="source_info_code_lines">Code Lines</string>
+    <string name="source_info_file_size">File Size</string>
+    <string name="source_info_never">Never</string>
     <string name="api_category_variable">Built-in Variables</string>
     <string name="api_category_function">Built-in Functions</string>
     <string name="api_category_source_method">Source Methods</string>
@@ -1137,6 +1160,7 @@
     <string name="api_source_not_found">Source not found</string>
     <string name="crash_log">Crash log</string>
     <string name="use_zh_layout">Custom Chinese line feed</string>
+    <string name="allow_punct_at_line_start">Allow punctuation at line start</string>
     <string name="image_style">Style of Images</string>
     <string name="system_tts">System tts</string>
     <string name="export_type">Exported file format</string>
@@ -1166,6 +1190,13 @@
     <string name="preview_title_format">Preview: %s</string>
     <string name="title_font_size">Font size</string>
     <string name="title_margin_top">Margin top</string>
+    <string name="title_split_mode">Title split mode</string>
+    <string name="title_split_value">Split content</string>
+    <string name="title_split_hint_position">Number, e.g. 5</string>
+    <string name="title_split_hint_mark">Characters, split at every match</string>
+    <string name="title_split_hint_regex">Regular expression</string>
+    <string name="title_sub_font_size">Sub-line font size</string>
+    <string name="title_line_spacing">Title line spacing</string>
     <string name="title_margin_bottom">Margin bottom</string>
     <string name="show">Show</string>
     <string name="hide">Hide</string>
@@ -1377,6 +1408,11 @@
     <string name="check_source_compose">Check source (New UI)</string>
     <string name="show_add_to_shelf_alert_title">Prompt to add to bookshelf when return</string>
     <string name="show_add_to_shelf_alert_summary">Prompt to add to bookshelf when return from reading books that are not on the bookshelf</string>
+    <string name="auto_add_shelf_title">Auto add to bookshelf by reading time</string>
+    <string name="auto_add_shelf_summary">Add the book to the bookshelf once you have read for the set time, timing stops after it is added</string>
+    <string name="auto_add_shelf_min_title">Reading time (minutes)</string>
+    <string name="auto_add_shelf_min_summary">Add to bookshelf automatically after reading this long, at least 1 minute</string>
+    <string name="auto_add_shelf_toast">Added to bookshelf</string>
     <string name="review">Review</string>
     <string name="rule_avatar">Review Avatar (avatarRule)</string>
     <string name="rule_review_url">Review URL (reviewUrl)</string>
@@ -1407,6 +1443,8 @@
     <string name="source_edit_text_max_line">Maximum number of rows in the source edit box</string>
     <string name="source_edit_max_line_summary">%s,Setting the number of rows less than the maximum number of rows that can be displayed on the screen makes it easier to slide to other fields for editing.</string>
     <string name="source_edit_preview_truncated">Content too long (%1$d chars), truncated. Tap to edit in fullscreen</string>
+    <string name="source_edit_truncate_long_text">Truncate long code in source editor</string>
+    <string name="source_edit_truncate_long_text_summary">Off by default, long fields show the full text in book source and RSS source editors. When enabled, fields over 1000 characters show a read-only preview, avoiding layout lag with very large texts</string>
     <string name="restore_last_book_process">Whether to return to the reading progress before the jump？</string>
     <string name="search_scope">Search scope</string>
     <string name="toggle_search_scope">Handover</string>
@@ -1485,7 +1523,7 @@
     <string name="set_local_password">Setting the local password</string>
     <string name="set_local_password_summary">The local password is used to encrypt and decrypt the sensitive information of the backup, if you need to synchronize between different devices, the local password should be the same.</string>
     <string name="only_latest_backup_t">Keep only the latest backup</string>
-    <string name="only_latest_backup_s">Local backup keeps only the latest backup file</string>
+    <string name="only_latest_backup_s">Keep only one latest local backup (fixed name, overwritten); cloud copies are controlled by "Keep recent backups"</string>
     <string name="backup_selector">Backup Selector</string>
     <string name="backup_selector_summary">Set local and WebDAV backup items separately</string>
     <string name="backup_scope_local">Local backup</string>
@@ -1616,6 +1654,7 @@
     <string name="manga_color_filter">Color Filter</string>
     <string name="hide_manga_title">Hide Manga List Title</string>
     <string name="refresh_explore">Refresh Explore</string>
+    <string name="local_debug">Local Debug</string>
     <string name="padding_display_cutouts">Padding display cutouts</string>
     <string name="read_aloud_pause_resume">Pause/Resume Speech</string>
     <string name="manga_epaper">E-Paper Mode</string>
@@ -1643,6 +1682,7 @@
     <string name="query_hint">Enter content to query</string>
     <string name="find_prev_match">Previous Match</string>
     <string name="find_next_match">Next Match</string>
+    <string name="find_text">Find Text</string>
     <string name="query_result">Found %1$d matches</string>
     <string name="query_no_result">No matches found</string>
     <string name="please_focus_cursor_on_textbox">Please focus cursor on textbox</string>
@@ -1683,6 +1723,11 @@
     <string name="start_full">Start Fullscreen</string>
     <string name="video_setting">Video Settings</string>
     <string name="video_setting_summary">Auto play, fullscreen play and other settings</string>
+    <string name="video_play_settings">Playback</string>
+    <string name="video_cache_settings">Cache</string>
+    <string name="video_play_cache">Cache while playing</string>
+    <string name="video_play_cache_summary">Cache while playing for offline playback; off = no caching</string>
+    <string name="audio_play_cache">Cache while playing</string>
 
     <!-- Reading & Source Settings -->
     <string name="no_more_chapter">No More Chapters</string>
@@ -1745,6 +1790,7 @@
     <string name="show_source_comment">Show Source Comment</string>
     <string name="enable_locate">Enable Location</string>
     <string name="adapt_special_style">Adapt Special Style</string>
+    <string name="keep_blank_line">Keep Blank Lines</string>
     <string name="show_line_number">Show %d Lines</string>
     <string name="setting_show_line_number">Set number of lines for auxiliary buttons</string>
     <string name="menu_page">Page %d</string>
@@ -2094,6 +2140,15 @@
 
     <!-- Explore Show Column Layout -->
     <string name="switch_layout">Switch Layout</string>
+    <string name="switch_layout_current">Switch Layout (Current: %1$s)</string>
+    <string name="switch_to_new_explore">Switch to New Explore</string>
+    <string name="switch_to_old_explore">Switch to Classic Explore</string>
+    <string name="switch_to_new_rss">Switch to New RSS</string>
+    <string name="switch_to_old_rss">Switch to Classic RSS</string>
+    <string name="source_not_exist">Source does not exist</string>
+    <string name="select">Select</string>
+    <string name="expand">Expand</string>
+    <string name="error_view_detail">Tap to view details</string>
     <string name="select_column">Select Column(%d)</string>
     <string name="select_column_count">Select Column Count</string>
     <string name="switch_layout_list">List</string>
@@ -2605,6 +2660,7 @@ Night: %5$s / %6$s / %7$s / %8$s</string>
     <string name="storage_cache_temp_name">Temporary file cache</string>
     <string name="storage_cache_tts_name">TTS voice cache</string>
     <string name="storage_cache_acache_name">ACache disk cache</string>
+    <string name="storage_cache_internal_name">Internal cache</string>
     <string name="storage_cache_db_name">Database cache</string>
     <string name="storage_cache_log_name">Log files</string>
     <string name="storage_cache_webview_name">WebView cache</string>
@@ -2613,6 +2669,7 @@ Night: %5$s / %6$s / %7$s / %8$s</string>
     <string name="storage_cache_temp_desc">Download temporary files, extraction temp directories, etc.</string>
     <string name="storage_cache_tts_desc">Voice files downloaded by online TTS engines</string>
     <string name="storage_cache_acache_desc">Runtime cache such as source variables and user info</string>
+    <string name="storage_cache_internal_desc">Cronet download temp files, export temp files, WebView network cache, etc.</string>
     <string name="storage_cache_db_desc">Temporary data records stored by CacheDao</string>
     <string name="storage_cache_log_desc">App runtime logs, error logs, etc.</string>
     <string name="storage_cache_webview_desc">Persisted WebView page data, local caches, cookies, etc.</string>
@@ -2625,4 +2682,126 @@ Night: %5$s / %6$s / %7$s / %8$s</string>
     <string name="storage_cache_item_count">%1$d cache items</string>
     <!-- Precise manage: file management -->
     <string name="file_delete_confirm">Delete \"%1$s\"?</string>
+
+    <!-- Cache manage: book/audio/video/manga caches -->
+    <string name="cache_manage_title">Cache manager</string>
+    <string name="cache_manage_summary">Manage book, audio, video and manga caches in one place</string>
+    <string name="cache_manage_books">Books</string>
+    <string name="cache_manage_audio">Audio</string>
+    <string name="cache_manage_video">Video</string>
+    <string name="cache_manage_manga">Manga</string>
+    <string name="cache_manage_stats">Stats</string>
+    <string name="cache_manage_empty">No %1$s cache</string>
+    <string name="cache_manage_cached_count_with_size">Cached %1$d/%2$d · %3$s</string>
+    <string name="cache_manage_size_calculating">Calculating…</string>
+    <string name="cache_manage_chapters">Cached chapters</string>
+    <string name="cache_manage_search_chapter">Search chapter</string>
+    <string name="cache_manage_all_chapters">All</string>
+    <string name="cache_manage_cached">Cached</string>
+    <string name="cache_manage_not_cached">Not cached</string>
+    <string name="cache_manage_long_press_hint">Long press a chapter to select, then cache or delete in batches</string>
+    <string name="cache_manage_selected_count">%1$d selected</string>
+    <string name="cache_manage_cache_selected">Cache</string>
+    <string name="cache_manage_cache_selected_done">Queued %1$d chapter(s)</string>
+    <string name="cache_manage_add_bookshelf">Add to shelf</string>
+    <string name="cache_manage_use_cache">Use cache</string>
+    <string name="cache_manage_add_bookshelf_success">Added to bookshelf from cache</string>
+    <string name="cache_manage_use_cache_success">Chapters synced from cache</string>
+    <string name="cache_manage_upload">Upload</string>
+    <string name="cache_manage_upload_all">Upload all</string>
+    <string name="cache_manage_uploading">Uploading…</string>
+    <string name="cache_manage_upload_success">Upload successful</string>
+    <string name="cache_manage_upload_failed">Upload failed: %1$s</string>
+    <string name="cache_manage_delete_all">Delete all</string>
+    <string name="cache_manage_delete_all_confirm">Delete all cache of %1$d book(s) in the current list?</string>
+    <string name="cache_manage_delete_book_confirm">Delete all cache of "%1$s"?</string>
+    <string name="cache_manage_delete_selected_confirm">Delete cache of %1$d selected chapter(s)?</string>
+    <string name="cache_manage_delete_chapter_failed">Failed to delete chapter cache: %1$s</string>
+    <string name="cache_manage_delete_failed">Failed to delete cache: %1$s</string>
+    <string name="cache_manage_chapter_load_failed">Failed to load chapters: %1$s</string>
+    <string name="cache_manage_no_cache">No cache to upload</string>
+    <string name="cache_manage_use_cache_failed">No cache manifest for this book, so it cannot be added back to the bookshelf</string>
+    <string name="cache_manage_search_empty">No matching book</string>
+    <string name="cache_manage_pack_failed">Failed to pack cache</string>
+    <string name="cache_manage_batch_empty">No cache to operate</string>
+    <string name="cache_manage_batch_upload_done">Batch upload finished: %1$d succeeded, %2$d failed</string>
+    <string name="delete_success">Deleted</string>
+    <!--Backup restore-->
+    <string name="pre_restore_snapshot_t">Pre-restore snapshot</string>
+    <string name="pre_restore_snapshot_s">Back up the database and chapter lists before restoring; keeps 3 copies</string>
+    <string name="restore_policy_t">Restore policy</string>
+    <string name="restore_policy_s">Merge only adds data; Overwrite removes local-only data</string>
+    <string name="backup_password_t">Backup password</string>
+    <string name="backup_password_s">Used to encrypt the WebDAV backup package and sensitive config; empty means encryption is skipped</string>
+    <string name="backup_password_unset">Not set</string>
+    <string name="backup_keep_count_s">Copies kept per device, both locally and in the cloud; 0 = unlimited</string>
+    <string name="backup_encrypt_t">Encrypt backup package</string>
+    <string name="backup_encrypt_s">AES-GCM applies to the uploaded WebDAV package only; set the backup password first</string>
+    <string name="backup_keep_count_t">Keep recent backups</string>
+    <string name="fvd_manifest_summary">%1$s · %2$s · %3$d items</string>
+    <string name="edit_js_script">Edit JS script</string>
+    <string name="js_source_new">New JS book source</string>
+    <string name="js_source_save_failed">Failed to save JS book source: %1$s</string>
+    <string name="js_source_error_empty">JS book source content is empty</string>
+    <string name="js_source_error_too_large">JS book source cannot exceed 1 MiB</string>
+    <string name="js_source_error_script_failed">JS book source script failed: %1$s</string>
+    <string name="js_source_error_no_config">JS book source is missing the top-level config object (legacy \"source\" is also accepted)</string>
+    <string name="js_source_error_config_invalid">Invalid config object: %1$s</string>
+    <string name="js_source_error_url_required">config.bookSourceUrl must not be empty</string>
+    <string name="js_source_error_name_required">config.bookSourceName must not be empty</string>
+    <string name="js_source_error_function_required">JS book source is missing required function %1$s</string>
+    <string name="js_source_error_explore_function">exploreUrl is declared but the explore function is missing</string>
+    <string name="js_source_error_explore_title">exploreUrl item %1$d is missing title</string>
+    <string name="js_source_error_login_ui_name">loginUi item %1$d is missing name</string>
+    <string name="js_source_error_not_found">The original book source no longer exists, reopen it and save again</string>
+    <string name="js_source_error_url_conflict">A book source with the target URL already exists, delete it first</string>
+    <string name="js_source_error_result_type">Unexpected JS return type: %1$s</string>
+    <string name="js_source_error_stringify">Failed to serialize JS result: %1$s</string>
+    <string name="js_source_error_main_empty">mainJs is empty, not a JS book source</string>
+    <string name="js_source_error_https_only">Binary requests are HTTPS only</string>
+    <string name="js_source_error_body_too_large">Binary request body is too large</string>
+    <string name="js_source_content_empty">Content is empty</string>
+    <string name="js_source_download_url_empty">Download URL is empty</string>
+    <string name="js_source_library_ref_invalid">Unsupported external JS library reference</string>
+    <string name="js_source_library_missing">This JS book source depends on an external library, import the full JSON source</string>
+    <string name="js_source_library_mismatch">External JS library does not match the script, re-import the full JSON source</string>
+    <string name="js_source_sandbox_script_invalid">Sandbox script is empty or too large</string>
+    <string name="js_source_sandbox_output_too_large">Sandbox output is too large</string>
+    <string name="js_source_archive_too_large">Archive data is too large</string>
+    <string name="js_source_archive_entry_invalid">Invalid archive entry name</string>
+
+    <!-- Precise manage: auto task -->
+    <string name="auto_task_service">Auto task</string>
+    <string name="auto_task_manage">Auto task manager</string>
+    <string name="auto_task_manage_desc">Manage scheduled tasks</string>
+    <string name="auto_task_add">Add task</string>
+    <string name="auto_task_edit">Edit task</string>
+    <string name="auto_task_delete">Delete task</string>
+    <string name="auto_task_debug">Task debug</string>
+    <string name="import_auto_task">Import auto tasks</string>
+    <string name="auto_task_batch_cron">Change schedule</string>
+    <string name="auto_task_name_required">Name is required</string>
+    <string name="auto_task_not_run">Not run yet</string>
+    <string name="auto_task_last_run">Last run: %1$s</string>
+    <string name="auto_task_last_error">Last error: %1$s</string>
+    <string name="auto_task_item_summary">Cron: %1$s | %2$s</string>
+    <string name="auto_task_running">Running: %1$s</string>
+    <string name="auto_task_running_state">Running</string>
+    <string name="auto_task_no_task">No tasks</string>
+    <string name="auto_task_no_enabled">No enabled tasks</string>
+    <string name="auto_task_script_empty">Auto task script is empty</string>
+    <string name="auto_task_failed">Auto task failed: %1$s</string>
+    <string name="auto_task_cron">Cron (min hour day month week)</string>
+    <string name="auto_task_cron_invalid">Invalid cron expression</string>
+    <string name="auto_task_comment">Script comment</string>
+    <string name="auto_task_script">Script</string>
+    <string name="auto_task_header">Headers (JSON)</string>
+    <string name="auto_task_jslib">JS lib</string>
+    <string name="auto_task_concurrent_rate">Concurrent rate</string>
+    <string name="auto_task_cookie_jar">Cookie jar</string>
+    <string name="auto_task_notify_title">Task notification</string>
+    <string name="auto_task_notify_content">%1$s</string>
+    <string name="auto_task_book_update_title">%1$s updated</string>
+    <string name="auto_task_book_update_content">New chapters: %1$d  Latest: %2$s</string>
+    <string name="auto_task_book_update_content_count">New chapters: %1$d</string>
 </resources>

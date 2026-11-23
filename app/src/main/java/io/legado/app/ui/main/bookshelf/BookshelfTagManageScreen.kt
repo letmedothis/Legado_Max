@@ -1,5 +1,7 @@
 package io.legado.app.ui.main.bookshelf
 
+import io.legado.app.lib.theme.eInkGrayscale
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.data.dao.BookTagInfo
 import io.legado.app.help.book.BookTagManagement
+import io.legado.app.ui.theme.pageTopBarBackground
+import io.legado.app.ui.theme.pageTopBarColors
+import io.legado.app.ui.widget.components.dialog.AppAdaptiveDialog
 
 /**
  * 标签管理 Screen 的回调集合，打包传递以避免参数过多。
@@ -99,7 +105,12 @@ internal fun BookshelfTagManageScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
+            // 顶栏走统一的 pageTopBarColors（见 theme-styles.md §7.7.1）：容器色与前景色都必须
+            // 来自 TopBarConfig，否则这个子界面的顶栏会跟着 MaterialTheme 默认色走，
+            // 与本仓库其它页面不一致，也会在深色壁纸/自定义顶栏配色的主题下与底色撞色
+            val topBarColors = pageTopBarColors()
             TopAppBar(
+                modifier = Modifier.pageTopBarBackground(topBarColors),
                 title = {
                     Text(
                         text = stringResource(R.string.bookshelf_tag_manage),
@@ -125,6 +136,7 @@ internal fun BookshelfTagManageScreen(
                             )
                         }
                         DropdownMenu(
+                            modifier = Modifier.eInkGrayscale(),
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
                         ) {
@@ -139,7 +151,11 @@ internal fun BookshelfTagManageScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                    navigationIconContentColor = topBarColors.contentColor,
+                    titleContentColor = topBarColors.contentColor,
+                    actionIconContentColor = topBarColors.contentColor,
                 ),
             )
         },
@@ -210,6 +226,7 @@ internal fun BookshelfTagManageScreen(
         }
         is BookshelfTagDialogState.DeleteConfirm -> {
             AlertDialog(
+                modifier = Modifier.eInkGrayscale(),
                 onDismissRequest = callbacks.onDismissDialog,
                 title = { Text(stringResource(R.string.bookshelf_tag_delete_title)) },
                 text = {
@@ -281,82 +298,81 @@ private fun SmartTagManageDialog(
     onTagEnabledChange: (String, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.smart_tag_manage)) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.smart_tag_enable),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = stringResource(R.string.smart_tag_enable_summary),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = enabled, onCheckedChange = onEnabledChange)
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                Text(
-                    text = stringResource(R.string.smart_tag_sub_title),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = stringResource(R.string.smart_tag_sub_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                tags.forEach { tag ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tag.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.smart_tag_book_count,
-                                    tag.assignedCount,
-                                ) + " · " + tag.description,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Switch(
-                            checked = tag.enabled,
-                            enabled = enabled,
-                            onCheckedChange = { onTagEnabledChange(tag.id, it) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
+    AppAdaptiveDialog(
+        title = stringResource(R.string.smart_tag_manage),
+        onDismiss = onDismiss,
+        buttons = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.close))
             }
         },
-    )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.smart_tag_enable),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.smart_tag_enable_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Text(
+                text = stringResource(R.string.smart_tag_sub_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(R.string.smart_tag_sub_summary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            tags.forEach { tag ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tag.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.smart_tag_book_count,
+                                tag.assignedCount,
+                            ) + " · " + tag.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = tag.enabled,
+                        enabled = enabled,
+                        onCheckedChange = { onTagEnabledChange(tag.id, it) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

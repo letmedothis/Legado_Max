@@ -1,22 +1,13 @@
 package io.legado.app.ui.config.theme.manage
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import io.legado.app.lib.theme.eInkGrayscale
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,25 +19,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import io.legado.app.R
-import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ThemeConfig
 import io.legado.app.ui.config.theme.manage.components.ThemeCard
 import io.legado.app.ui.config.theme.manage.components.ThemeEditDialog
+import io.legado.app.ui.config.widget.ConfigAddBottomBar
 import io.legado.app.ui.config.widget.ConfigList
 import io.legado.app.ui.config.widget.ConfigManageScaffold
-import io.legado.app.ui.config.widget.ConfigMultiSelectBar
+import io.legado.app.ui.config.widget.ConfigMultiSelectTextAction
 import io.legado.app.ui.config.widget.ConfigTab
 import io.legado.app.ui.config.widget.DayNightPager
 import io.legado.app.ui.config.widget.ImportFromClipboardAction
-import io.legado.app.ui.config.widget.MultiSelectAction
-import io.legado.app.ui.config.widget.SelectAllAction
-import io.legado.app.ui.config.widget.rememberConfigManageState
+import io.legado.app.ui.config.widget.rememberSharedConfigManageState
 import io.legado.app.ui.widget.components.AppSearchBar
 import io.legado.app.ui.widget.components.VerticalScrollbar
 
@@ -63,10 +48,9 @@ fun ThemeManageScreen(
     onToast: (Int) -> Unit = {},
     onToastMsg: (String) -> Unit = {},
     onColorClick: (colorKey: String, currentColor: String) -> Unit = { _, _ -> },
-    onBlurClick: (currentBlur: Int) -> Unit = {}
+    onBlurClick: (currentBlur: Int) -> Unit = {},
 ) {
-    val initialTab = if (AppConfig.isNightTheme) ConfigTab.NIGHT else ConfigTab.DAY
-    val state = rememberConfigManageState(initialTab)
+    val state = rememberSharedConfigManageState()
     var searchQuery by remember { mutableStateOf("") }
     val allItems by viewModel.items.collectAsState()
     val editDraft by viewModel.editDraft.collectAsState()
@@ -105,68 +89,47 @@ fun ThemeManageScreen(
     ConfigManageScaffold(
         title = stringResource(R.string.theme_list),
         isMultiSelectMode = state.isMultiSelectMode,
+        selectedCount = state.selectedCount,
         onBackClick = onBackClick,
         onExitMultiSelect = state::exitMultiSelect,
         actions = {
-            if (state.isMultiSelectMode) {
-                SelectAllAction(
-                    isAllSelected = state.isAllSelected(visibleKeys),
-                    onSelectAll = { state.selectAllVisible(visibleKeys) }
-                )
-            } else {
-                ImportFromClipboardAction(viewModel::importFromClipboard)
+            ImportFromClipboardAction(viewModel::importFromClipboard)
+        },
+        multiSelectActions = {
+            ConfigMultiSelectTextAction(stringResource(R.string.select_all)) {
+                state.toggleSelectAllVisible(visibleKeys)
+            }
+            ConfigMultiSelectTextAction(stringResource(R.string.to_top)) {
+                viewModel.toTopSelected(state.multiSelect.selectedKeys.toSet())
+                state.exitMultiSelect()
+            }
+            ConfigMultiSelectTextAction(stringResource(R.string.export)) {
+                viewModel.exportSelected(state.multiSelect.selectedKeys.toSet())
+                state.exitMultiSelect()
+            }
+            ConfigMultiSelectTextAction(stringResource(R.string.delete)) {
+                viewModel.requestDeleteSelected(state.multiSelect.selectedKeys.toSet())
             }
         },
         bottomBar = {
-            if (state.isMultiSelectMode) {
-                ConfigMultiSelectBar(
-                    selectedCount = state.selectedCount,
-                    actions = listOf(
-                        MultiSelectAction(
-                            icon = Icons.Default.VerticalAlignTop,
-                            contentDescription = stringResource(R.string.to_top),
-                            onClick = {
-                                viewModel.toTopSelected(state.multiSelect.selectedKeys.toSet())
-                                state.exitMultiSelect()
-                            }
-                        ),
-                        MultiSelectAction(
-                            icon = Icons.Default.Share,
-                            contentDescription = stringResource(R.string.export),
-                            onClick = {
-                                viewModel.exportSelected(state.multiSelect.selectedKeys.toSet())
-                                state.exitMultiSelect()
-                            }
-                        ),
-                        MultiSelectAction(
-                            icon = Icons.Default.Delete,
-                            contentDescription = stringResource(R.string.delete),
-                            tint = MaterialTheme.colorScheme.error,
-                            onClick = {
-                                viewModel.requestDeleteSelected(state.multiSelect.selectedKeys.toSet())
-                            }
-                        )
-                    )
-                )
-            } else {
-                ThemeAddBottomBar(
-                    onClick = {
-                        val draft = viewModel.startNew(state.tab.isNight)
-                        state.openEditDialog(isNew = true, editingKey = draft.editingKey)
-                    }
-                )
-            }
-        }
+            ConfigAddBottomBar(
+                text = stringResource(R.string.add_theme),
+                onClick = {
+                    val draft = viewModel.startNew(state.tab.isNight)
+                    state.openEditDialog(isNew = true, editingKey = draft.editingKey)
+                },
+            )
+        },
     ) { contentPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(contentPadding)
+                .padding(contentPadding),
         ) {
             AppSearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
-                hint = stringResource(R.string.search)
+                hint = stringResource(R.string.search),
             )
             DayNightPager(
                 state = state,
@@ -174,40 +137,40 @@ fun ThemeManageScreen(
                 summaryText = themeSummary,
                 scrollEnabled = !state.isMultiSelectMode,
                 dayContent = {
-                ThemeList(
-                    items = dayItems,
-                    state = state,
-                    currentConfig = currentConfig,
-                    onApply = viewModel::applyConfig,
-                    onEdit = { item ->
-                        val draft = viewModel.startEdit(item)
-                        state.openEditDialog(draft.isNew, draft.editingKey)
-                    },
-                    onShare = viewModel::shareItem,
-                    onDelete = { item -> pendingDeleteItem = item },
-                    onCopy = viewModel::copyItem,
-                    onLongClick = { item -> state.enterMultiSelect(item.key) },
-                    onToggleSelect = { item -> state.toggleSelection(item.key) }
-                )
-            },
-            nightContent = {
-                ThemeList(
-                    items = nightItems,
-                    state = state,
-                    currentConfig = currentConfig,
-                    onApply = viewModel::applyConfig,
-                    onEdit = { item ->
-                        val draft = viewModel.startEdit(item)
-                        state.openEditDialog(draft.isNew, draft.editingKey)
-                    },
-                    onShare = viewModel::shareItem,
-                    onDelete = { item -> pendingDeleteItem = item },
-                    onCopy = viewModel::copyItem,
-                    onLongClick = { item -> state.enterMultiSelect(item.key) },
-                    onToggleSelect = { item -> state.toggleSelection(item.key) }
-                )
-            }
-        )
+                    ThemeList(
+                        items = dayItems,
+                        state = state,
+                        currentConfig = currentConfig,
+                        onApply = viewModel::applyConfig,
+                        onEdit = { item ->
+                            val draft = viewModel.startEdit(item)
+                            state.openEditDialog(draft.isNew, draft.editingKey)
+                        },
+                        onShare = viewModel::shareItem,
+                        onDelete = { item -> pendingDeleteItem = item },
+                        onCopy = viewModel::copyItem,
+                        onLongClick = { item -> state.enterMultiSelect(item.key) },
+                        onToggleSelect = { item -> state.toggleSelection(item.key) },
+                    )
+                },
+                nightContent = {
+                    ThemeList(
+                        items = nightItems,
+                        state = state,
+                        currentConfig = currentConfig,
+                        onApply = viewModel::applyConfig,
+                        onEdit = { item ->
+                            val draft = viewModel.startEdit(item)
+                            state.openEditDialog(draft.isNew, draft.editingKey)
+                        },
+                        onShare = viewModel::shareItem,
+                        onDelete = { item -> pendingDeleteItem = item },
+                        onCopy = viewModel::copyItem,
+                        onLongClick = { item -> state.enterMultiSelect(item.key) },
+                        onToggleSelect = { item -> state.toggleSelection(item.key) },
+                    )
+                },
+            )
         }
     }
 
@@ -226,12 +189,13 @@ fun ThemeManageScreen(
             onSelectImage = onSelectImage,
             onUpdateDraft = viewModel::updateDraftConfig,
             onColorClick = onColorClick,
-            onBlurClick = onBlurClick
+            onBlurClick = onBlurClick,
         )
     }
 
     pendingDeleteItem?.let { item ->
         AlertDialog(
+            modifier = Modifier.eInkGrayscale(),
             onDismissRequest = { pendingDeleteItem = null },
             title = { Text(stringResource(R.string.delete)) },
             text = {
@@ -249,31 +213,7 @@ fun ThemeManageScreen(
                 TextButton(onClick = { pendingDeleteItem = null }) {
                     Text(stringResource(R.string.cancel))
                 }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ThemeAddBottomBar(onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        color = colorResource(R.color.background_add_button),
-        border = BorderStroke(1.dp, colorResource(R.color.border_add_button))
-    ) {
-        Text(
-            text = stringResource(R.string.add_theme),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyLarge
+            },
         )
     }
 }
@@ -289,7 +229,7 @@ private fun ThemeList(
     onDelete: (ThemeItem) -> Unit,
     onCopy: (ThemeItem) -> Unit,
     onLongClick: (ThemeItem) -> Unit,
-    onToggleSelect: (ThemeItem) -> Unit
+    onToggleSelect: (ThemeItem) -> Unit,
 ) {
     val listState = rememberLazyListState()
     Box(modifier = Modifier.fillMaxSize()) {
@@ -310,13 +250,13 @@ private fun ThemeList(
                     onDelete = { onDelete(item) },
                     onCopy = { onCopy(item) },
                     onLongClick = { onLongClick(item) },
-                    onToggleSelect = { onToggleSelect(item) }
+                    onToggleSelect = { onToggleSelect(item) },
                 )
-            }
+            },
         )
         VerticalScrollbar(
             state = listState,
-            modifier = Modifier.align(Alignment.CenterEnd)
+            modifier = Modifier.align(Alignment.CenterEnd),
         )
     }
 }

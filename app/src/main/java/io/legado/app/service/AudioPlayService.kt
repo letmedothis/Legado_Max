@@ -33,6 +33,7 @@ import io.legado.app.constant.NotificationId
 import io.legado.app.constant.Status
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.MediaHelp
+import io.legado.app.help.book.CacheManifestHelper
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.exoplayer.ExoPlayerHelper
@@ -40,7 +41,7 @@ import io.legado.app.help.glide.ImageLoader
 import io.legado.app.model.AudioPlay
 import io.legado.app.model.BookCover
 import io.legado.app.model.analyzeRule.AnalyzeUrl
-import io.legado.app.model.analyzeRule.AnalyzeUrl.Companion.getMediaItem
+import io.legado.app.model.analyzeRule.AnalyzeUrl.Companion.getMediaSource
 import io.legado.app.receiver.MediaButtonReceiver
 import io.legado.app.ui.book.audio.AudioPlayActivity
 import io.legado.app.utils.activityPendingIntent
@@ -244,27 +245,38 @@ class AudioPlayService : BaseService(),
             return
         }
         val book = AudioPlay.book
+        //音频离线缓存按书隔离：优先读该书已缓存的音频；是否顺带边播边缓存跟随音频自己的开关（与视频分开）
+        val playCacheEnabled = AppConfig.audioPlayCacheEnabled
+        //缓存按缓存当时的地址做 key：章节表里的地址过期/被覆盖后，用清单里那个仍能读到缓存的地址播
+        val cachedUrl = book?.let { b ->
+            AudioPlay.durChapter?.let { chapter -> CacheManifestHelper.cachedMediaUrl(b, chapter) }
+        }
+        val playUrl = cachedUrl ?: url
         execute(context = Main) {
             AudioPlay.status = Status.STOP
             postEvent(EventBus.AUDIO_STATE, Status.STOP)
             upPlayProgressJob?.cancel()
-            if (url.isJsonArray()) {
-                val mediaSource = ExoPlayerHelper.getMediaSource(this@AudioPlayService, url)
-                if (mediaSource ==  null) {
-                    NoStackTraceException("url格式错误")
-                    return@execute
-                }
-                exoPlayer.setMediaSource(mediaSource)
+            if (playUrl.isJsonArray()) {
+                exoPlayer.setMediaSource(
+                    ExoPlayerHelper.getMediaSource(
+                        this@AudioPlayService,
+                        playUrl,
+                        book,
+                        writable = playCacheEnabled
+                    )
+                )
                 position = 0
             } else {
                 val analyzeUrl = AnalyzeUrl(
-                    url,
+                    playUrl,
                     source = AudioPlay.bookSource,
                     ruleData = book,
                     chapter = AudioPlay.durChapter,
                     coroutineContext = coroutineContext
                 )
-                exoPlayer.setMediaItem(analyzeUrl.getMediaItem())
+                exoPlayer.setMediaSource(
+                    analyzeUrl.getMediaSource(this@AudioPlayService, book, playCacheEnabled)
+                )
             }
             exoPlayer.playWhenReady = true
             //获取片头设定
@@ -341,9 +353,22 @@ class AudioPlayService : BaseService(),
     }
 
     /**
+     * 播放器时长（毫秒），拿不到有效时长时返回 0
+     *
+     * 没有索引的媒体（如 ADTS `.aac`）若 ExoPlayer 估不出时长会返回 [C.TIME_UNSET]，
+     * 直接 `toInt()` 得到的是 1 —— 进度条 max 被设成 1，等于永远没有进度、一拖就回到开头。
+     */
+    private fun validDurationMs(): Int {
+        val duration = exoPlayer.duration
+        return if (duration in 1..Int.MAX_VALUE.toLong()) duration.toInt() else 0
+    }
+
+    /**
      * 调节进度
      */
     private fun adjustProgress(position: Int) {
+        //时长未知/不可 seek 的媒体直接忽略：此时 seekTo 只会落到 0，表现为"一拖就回到开头"
+        if (!exoPlayer.isCurrentMediaItemSeekable) return
         this.position = position
         exoPlayer.seekTo(position.toLong())
     }
@@ -386,17 +411,20 @@ class AudioPlayService : BaseService(),
                     AudioPlay.status = Status.PAUSE
                     postEvent(EventBus.AUDIO_STATE, Status.PAUSE)
                 }
-                postEvent(EventBus.AUDIO_SIZE, exoPlayer.duration.toInt())
-                lastDuration = exoPlayer.duration.toInt()
+                val duration = validDurationMs()
+                lastDuration = duration
+                if (duration > 0) {
+                    postEvent(EventBus.AUDIO_SIZE, duration)
+                    AudioPlay.saveDurChapter(duration.toLong())
+                }
                 upMediaMetadata()
                 upPlayProgress()
-                AudioPlay.saveDurChapter(exoPlayer.duration)
             }
 
             Player.STATE_ENDED -> {
                 // 结束
                 upPlayProgressJob?.cancel()
-                AudioPlay.playPositionChanged(exoPlayer.duration.toInt())
+                AudioPlay.playPositionChanged(validDurationMs())
                 AudioPlay.next()
             }
         }
@@ -409,7 +437,7 @@ class AudioPlayService : BaseService(),
             .putText(MediaMetadataCompat.METADATA_KEY_TITLE, AudioPlay.durChapter?.title ?: "null")
             .putText(MediaMetadataCompat.METADATA_KEY_ARTIST, AudioPlay.book?.name ?: "null")
             .putText(MediaMetadataCompat.METADATA_KEY_ALBUM, AudioPlay.book?.author ?: "null")
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, exoPlayer.duration)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, validDurationMs().toLong())
             .build()
         mediaSessionCompat.setMetadata(metadata)
     }
@@ -488,8 +516,8 @@ class AudioPlayService : BaseService(),
                     postEvent(EventBus.AUDIO_BUFFER_PROGRESS, bufferedPosition)
                 }
                 postEvent(EventBus.AUDIO_PROGRESS, AudioPlay.durChapterPos)
-                val duration = exoPlayer.duration.toInt()
-                if (duration != lastDuration) {
+                val duration = validDurationMs()
+                if (duration > 0 && duration != lastDuration) {
                     lastDuration = duration
                     postEvent(EventBus.AUDIO_SIZE, duration)
                 }
@@ -501,17 +529,14 @@ class AudioPlayService : BaseService(),
                 //更新歌词
                 AudioPlay.callback?.upLyricP(durP.toInt())
                 // === 添加片尾跳过检查 ===
-                if (skipEnds > 0) {
-                    val duration = exoPlayer.duration
-                    if (duration > 0) {
-                        val skipThreshold = duration - (skipEnds * 1000L)
-                        if (durP >= skipThreshold) {
-                            //同Player.STATE_ENDED
-                            upPlayProgressJob?.cancel()
-                            AudioPlay.playPositionChanged(exoPlayer.duration.toInt())
-                            pause = true
-                            AudioPlay.next()
-                        }
+                if (skipEnds > 0 && duration > 0) {
+                    val skipThreshold = duration - (skipEnds * 1000L)
+                    if (durP >= skipThreshold) {
+                        //同Player.STATE_ENDED
+                        upPlayProgressJob?.cancel()
+                        AudioPlay.playPositionChanged(duration)
+                        pause = true
+                        AudioPlay.next()
                     }
                 }
                 delay(if (AudioPlay.callback != null) 500 else 1000)
@@ -553,6 +578,8 @@ class AudioPlayService : BaseService(),
         )
         mediaSessionCompat.setCallback(object : MediaSessionCompat.Callback() {
             override fun onSeekTo(pos: Long) {
+                //同 adjustProgress：不可 seek 的媒体上 seekTo 只会落到 0
+                if (!exoPlayer.isCurrentMediaItemSeekable) return
                 position = pos.toInt()
                 exoPlayer.seekTo(pos)
             }

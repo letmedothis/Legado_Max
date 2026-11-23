@@ -90,7 +90,6 @@
 		<item>Follow system</item>
 		<item>Bright mode</item>
 		<item>Dark mode</item>
-		<item>E-Ink mode</item>
 	</string-array>
 
 	<string-array name="NavBarColors">
@@ -274,4 +273,31 @@
 		<item>mixed</item>
 	</string-array>
 
+    <string-array name="backup_keep_count_entries">
+        <item>Unlimited</item>
+        <item>3</item>
+        <item>5</item>
+        <item>10</item>
+        <item>30</item>
+    </string-array>
+    <string-array name="backup_keep_count_values">
+        <item>3</item>
+        <item>5</item>
+        <item>10</item>
+        <item>30</item>
+    </string-array>
+    <string-array name="restore_policy_entries">
+        <item>Merge (keep local-only data)</item>
+        <item>Overwrite (remove local-only data)</item>
+    </string-array>
+    <string-array name="restore_policy_values">
+        <item>merge</item>
+        <item>replace</item>
+    </string-array>
+    <string-array name="title_split_modes">
+        <item>Off</item>
+        <item>By position</item>
+        <item>By mark</item>
+        <item>By regex</item>
+    </string-array>
 </resources>

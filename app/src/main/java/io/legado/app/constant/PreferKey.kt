@@ -5,6 +5,7 @@ object PreferKey {
     const val language = "language"
     const val fontScale = "fontScale"
     const val themeMode = "themeMode"
+    const val enableEInk = "enableEInk"
     const val userAgent = "userAgent"
     const val customHosts = "customHosts"
     const val videoSetting = "videoSetting"
@@ -125,6 +126,7 @@ object PreferKey {
     const val textFullJustify = "textFullJustify"
     const val textBottomJustify = "textBottomJustify"
     const val adaptSpecialStyle = "adaptSpecialStyle"
+    const val keepBlankLine = "keepBlankLine"
     const val autoReadSpeed = "autoReadSpeed"
     const val barElevation = "barElevation"
     const val transparentStatusBar = "transparentStatusBar"
@@ -169,6 +171,7 @@ object PreferKey {
     const val exportCharset = "exportCharset"
     const val exportUseReplace = "exportUseReplace"
     const val useZhLayout = "useZhLayout"
+    const val allowPunctAtLineStart = "allowPunctAtLineStart"
     const val brightness = "brightness"
     const val nightBrightness = "nightBrightness"
     const val expandTextMenu = "expandTextMenu"
@@ -206,24 +209,34 @@ object PreferKey {
     /** 按键翻页动画速度(毫秒) */
     const val keyPageAnimSpeed = "keyPageAnimSpeed"
     const val showAddToShelfAlert = "showAddToShelfAlert"
+    const val autoAddShelfEnabled = "autoAddShelfEnabled"
+    const val autoAddShelfMinMinutes = "autoAddShelfMinMinutes"
     const val ignoreAudioFocus = "ignoreAudioFocus"
     const val parallelExportBook = "parallelExportBook"
     const val progressBarBehavior = "progressBarBehavior"
     const val sourceEditMaxLine = "sourceEditMaxLine"
+    const val sourceEditTruncateLongText = "sourceEditTruncateLongText"
     const val ttsTimer = "ttsTimer"
     const val noAnimScrollPage = "noAnimScrollPage"
     const val webDavDeviceName = "webDavDeviceName"
+    const val autoTaskService = "autoTaskService"
     const val webServiceWakeLock = "webServiceWakeLock"
     const val webServiceToken = "webServiceToken"
     const val webServiceAuthEnabled = "webServiceAuthEnabled"
     const val unsafeSsl = "unsafeSsl"
     const val audioPlayWakeLock = "audioPlayWakeLock"
+    const val audioPlayCache = "audioPlayCache"
     const val readAloudWakeLock = "readAloudWakeLock"
     const val showLastUpdateTime = "showLastUpdateTime"
     const val showWaitUpCount = "showWaitUpCount"
     const val clearWebViewData = "clearWebViewData"
     const val onlyLatestBackup = "onlyLatestBackup"
     const val autoBackup = "autoBackup"
+    const val preRestoreSnapshot = "preRestoreSnapshot"
+    const val restorePolicy = "restorePolicy"
+    const val backupPassword = "backupPassword"
+    const val backupEncrypt = "backupEncrypt"
+    const val backupKeepCount = "backupKeepCount"
     const val brightnessVwPos = "brightnessVwPos"
     const val shrinkDatabase = "shrinkDatabase"
     const val batchChangeSourceDelay = "batchChangeSourceDelay"
@@ -259,6 +272,15 @@ object PreferKey {
     const val dNThemeName = "durThemeNameNight"
     const val topBarPackageDay = "topBarPackageDay"
     const val topBarPackageNight = "topBarPackageNight"
+
+    /**
+     * 主题管理系列页（主题列表/底栏管理/顶栏管理）共用的日/夜 Tab 状态。
+     *
+     * 此前各页各用私有键（navBarIsNight/topBarIsNight）且只在 onCreate 读一次，
+     * 表现为「在一个页面切到夜间，进入另一个页面又回到日间」。改为单一键后
+     * 三页共用同一份用户选择；键不存在时以当前主题的日夜为初值。
+     */
+    const val manageIsNight = "themeManageIsNight"
 
     const val cPrimary = "colorPrimary"
     const val cAccent = "colorAccent"
@@ -319,6 +341,18 @@ object PreferKey {
 
     /** 发现列表布局模式，由"切换布局"菜单控制 */
     const val exploreGridMode = "exploreGridMode"
+
+    /** 发现主界面是否显示新版（源选择行 + 分类标签 + 内容列表） */
+    const val exploreModernPage = "exploreModernPage"
+
+    /** 订阅主界面是否显示新版（源选择行 + 分类标签 + 文章列表） */
+    const val rssModernPage = "rssModernPage"
+
+    /** 新版发现上次选中的书源 */
+    const val exploreModernSourceUrl = "exploreModernSourceUrl"
+
+    /** 新版订阅上次选中的订阅源 */
+    const val rssModernSourceUrl = "rssModernSourceUrl"
 
     /** 跳转确认记忆，存储 JSON: {"sourceUrl":"allow|deny", ...} */
     const val openUrlConfirmMemory = "openUrlConfirmMemory"

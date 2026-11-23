@@ -23,6 +23,11 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/menu_edit_js"
+        android:title="@string/edit_js_script"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_login"
         android:title="@string/login"
         app:showAsAction="never" />
@@ -86,6 +91,11 @@
     <item
         android:id="@+id/menu_log"
         android:title="@string/log"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/menu_source_info"
+        android:title="@string/source_info"
         app:showAsAction="never" />
 
     <item

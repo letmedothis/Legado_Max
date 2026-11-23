@@ -2,6 +2,7 @@ package io.legado.app.ui.book.read.page.provider
 
 import android.graphics.Paint
 import android.text.Layout
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -20,6 +21,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.book.BookContent
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ChapterTitleSplitter
 import io.legado.app.help.book.getBookSource
 import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.config.AppConfig
@@ -112,6 +114,10 @@ class TextChapterLayout(
     private val titlePaint = ChapterProvider.titlePaint
     private val titlePaintTextHeight = ChapterProvider.titlePaintTextHeight
     private val titlePaintFontMetrics = ChapterProvider.titlePaintFontMetrics
+    // 标题分段后次行用的画笔，字号可单独设置
+    private val titleSubPaint = ChapterProvider.titleSubPaint
+    private val titleSubPaintTextHeight = ChapterProvider.titleSubPaintTextHeight
+    private val titleSubPaintFontMetrics = ChapterProvider.titleSubPaintFontMetrics
 
     private val contentPaint = ChapterProvider.contentPaint
     private val reviewCharWidth by lazy { contentPaint.measureText(srcReplaceStr) * 1.5556f }
@@ -124,6 +130,7 @@ class TextChapterLayout(
     private val titleTopSpacing = ChapterProvider.titleTopSpacing
     private val titleBottomSpacing = ChapterProvider.titleBottomSpacing
     private val lineSpacingExtra = ChapterProvider.lineSpacingExtra
+    private val titleLineSpacing = ChapterProvider.titleLineSpacing
     private val paragraphSpacing = ChapterProvider.paragraphSpacing
 
     /** 九宫格适配方式的取值（与 HighlightRule.bgImageFit / TextLine.drawNineSlice 口径一致） */
@@ -131,6 +138,15 @@ class TextChapterLayout(
 
     /** 九宫格"强制"策略需要从列末尾扣掉的宽度（见 [computeNeighborPush]），按段落排版时写入 */
     private var columnTrimEnd: FloatArray? = null
+
+    /**
+     * HTML 段落的命中字距（px）：命中段首字符的左侧留白与尾字符的右侧留白。
+     *
+     * StaticLayout 已把留白算进推进宽度，列坐标取的是布局坐标，所以要把它从列范围里剥掉：
+     * 首字符列右移留白量、尾字符列左收留白量，背景才不会被留白撑宽（见 [setTypeHtml]）。
+     */
+    private var matchSpacingBefore: FloatArray? = null
+    private var matchSpacingAfter: FloatArray? = null
 
     /**
      * 九宫格"强制"策略在**段首带缩进**时给缩进额外让出的宽度（见 [computeNeighborPush]）。
@@ -151,10 +167,14 @@ class TextChapterLayout(
     private val paragraphIndent = ReadBookConfig.paragraphIndent
     private val titleMode = ReadBookConfig.titleMode
     private val useZhLayout = ReadBookConfig.useZhLayout
+    private val allowPunctAtLineStart = ReadBookConfig.allowPunctAtLineStart
     private val isMiddleTitle = ReadBookConfig.isMiddleTitle
     private val isRightTitle = ReadBookConfig.isRightTitle
     private val textFullJustify = ReadBookConfig.textFullJustify
     private val adaptSpecialStyle = AppConfig.adaptSpecialStyle
+
+    // 保留空行：ContentProcessor 会为空行放进空段落，这里给它一个等高的空行
+    private val keepBlankLine = AppConfig.keepBlankLine
     private val pageAnim = book.getPageAnim()
     private val compiledHighlightRules by lazy {
         HighlightRuleRepository.loadEnabledRules(appCtx).mapNotNull { rule ->
@@ -272,11 +292,49 @@ class TextChapterLayout(
             }
         }
 
+        layoutBodyContents(
+            contents = processedContents,
+            imageStyle = imageStyle,
+            isTextImageStyle = isTextImageStyle,
+            bodyHighlightStyles = bodyHighlightStyles,
+            breakPageAfterImage = true,
+        )
+
+        val textPage = pendingTextPage
+        val endPadding = 20.dpToPx()
+        val durYPadding = durY + endPadding
+        if (textPage.height < durYPadding) {
+            textPage.height = durYPadding
+        } else {
+            textPage.height += endPadding
+        }
+        textPage.text = stringBuilder.toString()
+        currentCoroutineContext().ensureActive()
+        onPageCompleted()
+
+        pendingTextPage = TextPage()
+        stringBuilder.clear()
+        durY = 0f
+        absStartX = paddingLeft
+    }
+
+    /**
+     * 正文段落排版主循环，首次排版与懒加载续排共用。
+     *
+     * @param breakPageAfterImage 大图之后是否强制换页：首排仅在单图模式下换页，续排始终换页（沿用既有行为）
+     * @return 本次排版的正文字数
+     */
+    private suspend fun layoutBodyContents(
+        contents: List<String>,
+        imageStyle: String?,
+        isTextImageStyle: Boolean,
+        bodyHighlightStyles: BodyHighlightStyles,
+        breakPageAfterImage: Boolean,
+    ): Int {
         val sb = StringBuffer()
         var isSetTypedImage = false
         var wordCount = 0
-
-        for ((contentIndex, content) in processedContents.withIndex()) {
+        for ((contentIndex, content) in contents.withIndex()) {
             currentCoroutineContext().ensureActive()
             val specialText = content.trim()
             if (adaptSpecialStyle || book.isMarkdown || EpubFootnoteLink.containsFootnote(specialText)) {
@@ -290,6 +348,11 @@ class TextChapterLayout(
                         continue
                     }
                 }
+            }
+            if (keepBlankLine && content.isBlank()) {
+                // 空行占位段落：只占一行的高度，不产生字符
+                addBlankLine()
+                continue
             }
             var text = content.replace(srcReplaceChar, srcReplacementChar)
             if (isTextImageStyle) {
@@ -317,15 +380,17 @@ class TextChapterLayout(
                     imageStyle,
                     srcList = srcList,
                     clickList = clickList,
-                    bodyHighlightStyles = bodyHighlightStyles.takeIf { !content.contains("<img") },
+                    bodyHighlightStyles = bodyHighlightStyles,
                     bodyHighlightStart = bodyHighlightStyles.startAt(contentIndex),
                 )
             } else {
-                if (isSetTypedImage) {
+                if (breakPageAfterImage && isSetTypedImage) {
                     isSetTypedImage = false
                     prepareNextPageIfNeed()
                 }
                 var start = 0
+                // 本段排版文本在全文中的起始偏移；被大图拆成多段时随 flush / 跳图推进
+                var layoutTextOffset = bodyHighlightStyles.startAt(contentIndex)
                 val srcList = LinkedList<String>()
                 val clickList = LinkedList<String?>()
                 sb.setLength(0)
@@ -334,61 +399,20 @@ class TextChapterLayout(
                     val matcher = AppPattern.imgPattern.matcher(text)
                     while (matcher.find()) {
                         currentCoroutineContext().ensureActive()
-                        val bubbleResult = tryParseForcedBubbleSrcWithClick(matcher.group(1)!!)
-                        val imgSrc = bubbleResult.renderSrc
-                        val isBubble = ParagraphBubbleRenderer.isBubbleSrc(imgSrc)
-                        var style: String? = if (isBubble) "TEXT" else null
-                        var click: String? = if (isBubble) bubbleResult.click else null
-                        var imgSize = ImageProvider.getImageSize(book, imgSrc, ReadBook.bookSource)
-                        val isAnimated = if (isBubble) false else ImageProvider.isGif(book, imgSrc, ReadBook.bookSource)
-                        val urlMatcher = paramPattern.matcher(imgSrc)
-                        if (urlMatcher.find()) {
-                            var width: String? = null
-                            val urlOptionStr = imgSrc.substring(urlMatcher.end())
-                            GSON.fromJsonObject<Map<String, String>>(urlOptionStr).getOrNull()?.let { map ->
-                                map.forEach { (key, value) ->
-                                    when (key) {
-                                        "style" -> style = value
-                                        "width" -> width = value
-                                        "click" -> click = value
-                                    }
-                                }
-                            }
-                            width?.let {
-                                if (width.endsWith("%")) {
-                                    width.dropLast(1).toIntOrNull()?.let { percentage ->
-                                        val imgWidth = visibleWidth * percentage / 100
-                                        val (sizeHeight, sizeWidth) = imgSize
-                                        imgSize = Size(imgWidth, sizeHeight * imgWidth / sizeWidth)
-                                    }
-                                } else {
-                                    width.toIntOrNull()?.let { width ->
-                                        val (sizeHeight, sizeWidth) = imgSize
-                                        imgSize = Size(width, sizeHeight * width / sizeWidth)
-                                    }
-                                }
-                            }
-                        }
-                        if (style == null) {
-                            style = if (imgSize.width < 80 && imgSize.height < 80) {
-                                "text"
-                            } else {
-                                imageStyle
-                            }
-                        }
+                        val img = resolveBodyImage(matcher.group(1)!!, imageStyle)
                         if (start < matcher.start()) {
                             sb.append(text.subSequence(start, matcher.start()))
                         }
-                        when (style) {
+                        when (img.style) {
                             "TEXT" -> {
                                 sb.append(reviewChar)
-                                srcList.add(imgSrc)
-                                clickList.add(click)
+                                srcList.add(img.src)
+                                clickList.add(img.click)
                             }
                             "text" -> {
                                 sb.append(srcReplaceChar)
-                                srcList.add(imgSrc)
-                                clickList.add(click)
+                                srcList.add(img.src)
+                                clickList.add(img.click)
                             }
                             else -> {
                                 val textBefore = sb.toString()
@@ -396,7 +420,7 @@ class TextChapterLayout(
                                     wordCount += textBefore.replace(noWordCountRegex, "").length
                                     setTypeText(
                                         book,
-                                        sb.toString(),
+                                        textBefore,
                                         contentPaint,
                                         contentPaintTextHeight,
                                         contentPaintFontMetrics,
@@ -404,19 +428,24 @@ class TextChapterLayout(
                                         isFirstLine = isFirstLine,
                                         srcList = srcList,
                                         clickList = clickList,
+                                        bodyHighlightStyles = bodyHighlightStyles,
+                                        bodyHighlightStart = layoutTextOffset,
                                     )
+                                    layoutTextOffset += textBefore.length
                                     sb.setLength(0)
                                     isFirstLine = false
                                 }
                                 setTypeImage(
                                     book,
-                                    imgSrc,
+                                    img.src,
                                     contentPaintTextHeight,
-                                    style,
-                                    imgSize,
-                                    click,
-                                    isAnimated,
+                                    img.style,
+                                    img.size,
+                                    img.click,
+                                    img.isAnimated,
                                 )
+                                // 大图不进排版文本，跳过全文中对应的占位字符
+                                layoutTextOffset += 1
                                 isSetTypedImage = true
                             }
                         }
@@ -424,12 +453,11 @@ class TextChapterLayout(
                     }
                 }
                 if (start < content.length) {
-                    if (isSetTypedImage) {
+                    if (breakPageAfterImage && isSetTypedImage) {
                         isSetTypedImage = false
                         prepareNextPageIfNeed()
                     }
-                    val textAfter = content.subSequence(start, content.length)
-                    sb.append(textAfter)
+                    sb.append(content.subSequence(start, content.length))
                 }
                 text = sb.toString()
                 if (text.isNotBlank()) {
@@ -444,31 +472,107 @@ class TextChapterLayout(
                         isFirstLine = isFirstLine,
                         srcList = srcList,
                         clickList = clickList,
-                        bodyHighlightStyles = bodyHighlightStyles.takeIf { !content.contains("<img") },
-                        bodyHighlightStart = bodyHighlightStyles.startAt(contentIndex),
+                        bodyHighlightStyles = bodyHighlightStyles,
+                        bodyHighlightStart = layoutTextOffset,
                     )
                 }
             }
             pendingTextPage.lines.lastOrNull()?.isParagraphEnd = true
             stringBuilder.append("\n")
         }
+        return wordCount
+    }
 
+    /**
+     * 排版一个空行：占一行的高度，不产生任何字符列。
+     *
+     * 空行由 [io.legado.app.help.book.ContentProcessor] 在开启"保留空行"时以空段落的形式
+     * 放进 textList，这里给它一个与正文行等高的空行，原文的空行在排版结果里就仍然留白。
+     *
+     * 空行不是段落，有三处约束：
+     * - **不能**标记 [TextLine.isParagraphEnd]，也**不能**往 stringBuilder 追加 "\n"：
+     *   page.text 里会多出一个换行，而朗读的 contentList 会把空文本条目过滤掉
+     *   （BaseReadAloudService: `.split("\n").filter { it.isNotEmpty() }`），两个列表从此错位，
+     *   听书高亮就会跟不上实际朗读的段落。
+     * - **不能**保留 [calcTextLinePosition] 算出来的段落号（故随后归零）：空行恰好排在分页边界
+     *   （它正好是某页最后一行、下一段从下一页开头排）时，该页会多出一个 0 字长的"幽灵段落"，
+     *   `TextPage.paragraphs` 比正文多一条，按页听书的段落索引
+     *   （[TextChapter.getParagraphNum] 的 pageSplit 分支）与实际朗读段落从此错一位。
+     * - 段落号归零不会断号：下一段的首行按 `paragraphNum > 0` 找到的是上一段的末行，
+     *   仍接在上一段之后编号。
+     */
+    private suspend fun addBlankLine() {
+        prepareNextPageIfNeed(durY + contentPaintTextHeight)
+        val textLine = TextLine()
+        textLine.text = ""
+        // 只借 calcTextLinePosition 算好行在章节/页面里的字符位置，段落号随后归零
+        calcTextLinePosition(textPages, textLine, stringBuilder.length)
+        textLine.paragraphNum = 0
+        textLine.upTopBottom(durY, contentPaintTextHeight, contentPaintFontMetrics)
         val textPage = pendingTextPage
-        val endPadding = 20.dpToPx()
-        val durYPadding = durY + endPadding
-        if (textPage.height < durYPadding) {
-            textPage.height = durYPadding
-        } else {
-            textPage.height += endPadding
+        textPage.addLine(textLine)
+        durY += contentPaintTextHeight * lineSpacingExtra
+        if (textPage.height < durY) {
+            textPage.height = durY
         }
-        textPage.text = stringBuilder.toString()
-        currentCoroutineContext().ensureActive()
-        onPageCompleted()
+    }
 
-        pendingTextPage = TextPage()
-        stringBuilder.clear()
-        durY = 0f
-        absStartX = paddingLeft
+    private class BodyImage(
+        val src: String,
+        val style: String?,
+        val size: Size,
+        val click: String?,
+        val isAnimated: Boolean,
+    )
+
+    /**
+     * 解析正文 <img> 的地址与 URL 选项（style/width/click），并按尺寸推断默认样式
+     */
+    private suspend fun resolveBodyImage(rawImgSrc: String, imageStyle: String?): BodyImage {
+        val bubbleResult = tryParseForcedBubbleSrcWithClick(rawImgSrc)
+        val imgSrc = bubbleResult.renderSrc
+        val isBubble = ParagraphBubbleRenderer.isBubbleSrc(imgSrc)
+        var style: String? = if (isBubble) "TEXT" else null
+        var click: String? = if (isBubble) bubbleResult.click else null
+        var imgSize = ImageProvider.getImageSize(book, imgSrc, ReadBook.bookSource)
+        // 气泡 URL 走软件渲染，跳过 isGif 检测避免无意义判断
+        val isAnimated = if (isBubble) false else ImageProvider.isGif(book, imgSrc, ReadBook.bookSource)
+        val urlMatcher = paramPattern.matcher(imgSrc)
+        if (urlMatcher.find()) {
+            var width: String? = null
+            val urlOptionStr = imgSrc.substring(urlMatcher.end())
+            GSON.fromJsonObject<Map<String, String>>(urlOptionStr).getOrNull()?.let { map ->
+                map.forEach { (key, value) ->
+                    when (key) {
+                        "style" -> style = value
+                        "width" -> width = value
+                        "click" -> click = value
+                    }
+                }
+            }
+            width?.let { value ->
+                if (value.endsWith("%")) {
+                    value.dropLast(1).toIntOrNull()?.let { percentage ->
+                        val imgWidth = visibleWidth * percentage / 100
+                        val (sizeHeight, sizeWidth) = imgSize
+                        imgSize = Size(imgWidth, sizeHeight * imgWidth / sizeWidth)
+                    }
+                } else {
+                    value.toIntOrNull()?.let { width ->
+                        val (sizeHeight, sizeWidth) = imgSize
+                        imgSize = Size(width, sizeHeight * width / sizeWidth)
+                    }
+                }
+            }
+        }
+        val finalStyle = style ?: if (imgSize.width < SMALL_IMAGE_THRESHOLD_PX &&
+            imgSize.height < SMALL_IMAGE_THRESHOLD_PX
+        ) {
+            "text"
+        } else {
+            imageStyle
+        }
+        return BodyImage(imgSrc, finalStyle, imgSize, click, isAnimated)
     }
 
     private fun onPageCompleted() {
@@ -562,9 +666,23 @@ class TextChapterLayout(
         if ((!markdownHeadingInContent && titleMode != 2) || bookChapter.isVolume || contents.isEmpty()) {
             var firstLine = true
             // 标题非隐藏
-            displayTitle.splitNotBlank("\n").forEach { text ->
+            // 分段只在这一处改动显示用的字符串，不写回 displayTitle：页眉页脚、书架、目录、
+            // 朗读标题仍用未分段的标题，替换规则与正文首行去重的判断对象也不会被改动
+            val showTitle = ChapterTitleSplitter.split(
+                displayTitle,
+                ReadBookConfig.titleSplitMode,
+                ReadBookConfig.titleSplitValue,
+            )
+            // 只有本次分段真正切出了多行，标题各行之间才改用独立的标题行距（不跟随正文行距段距）。
+            // 用 showTitle != displayTitle 判定而非单纯看行数：书源自带的换行标题在未开启
+            // 分段（或分段未命中）时仍按正文行距排，不受这项新设置影响
+            val titleLines = showTitle.splitNotBlank("\n")
+            val useTitleLineSpacing = titleLines.size > 1 && showTitle != displayTitle
+            titleLines.forEach { text ->
                 val srcList = LinkedList<String>()
                 val clickList = LinkedList<String?>()
+                // firstLine 下面会被置 false，先把本行是不是首行记下来，供字号与封面图判断
+                val isTitleFirstLine = firstLine
                 val titleImg = if (firstLine) {
                     firstLine = false
                     bookChapter.imgUrl
@@ -642,15 +760,16 @@ class TextChapterLayout(
                 setTypeText(
                     book,
                     if (imgText != null) text + imgText else text,
-                    titlePaint,
-                    titlePaintTextHeight,
-                    titlePaintFontMetrics,
+                    if (isTitleFirstLine) titlePaint else titleSubPaint,
+                    if (isTitleFirstLine) titlePaintTextHeight else titleSubPaintTextHeight,
+                    if (isTitleFirstLine) titlePaintFontMetrics else titleSubPaintFontMetrics,
                     imageStyle,
                     srcList = srcList,
                     clickList = clickList,
                     isTitle = true,
                     emptyContent = contents.isEmpty(),
                     isVolumeTitle = bookChapter.isVolume,
+                    useTitleLineSpacing = useTitleLineSpacing,
                 )
                 pendingTextPage.lines.last().isParagraphEnd = true
                 stringBuilder.append("\n")
@@ -666,186 +785,13 @@ class TextChapterLayout(
         val isTextImageStyle = imageStyle.equals(Book.imgStyleText, true)
         val bodyHighlightStyles = buildBodyHighlightStyles(contents)
 
-        val sb = StringBuffer()
-        var isSetTypedImage = false
-        var wordCount = 0
-        contents.forEachIndexed { contentIndex, content ->
-            currentCoroutineContext().ensureActive()
-            val specialText = content.trim()
-            if (adaptSpecialStyle || book.isMarkdown || EpubFootnoteLink.containsFootnote(specialText)) {
-                if (adaptSpecialStyle && specialText == "[newpage]") {
-                    prepareNextPageIfNeed()
-                    return@forEachIndexed
-                } else if (specialText.startsWith("<usehtml>")) {
-                    val endInt = specialText.lastIndexOf("<")
-                    if (endInt > 9) {
-                        setTypeHtml(imageStyle, book, specialText.substring(9, endInt))
-                        return@forEachIndexed
-                    }
-                }
-            }
-            var text = content.replace(srcReplaceChar, srcReplacementChar)
-            if (isTextImageStyle) {
-                // 图片样式为文字嵌入类型
-                val srcList = LinkedList<String>()
-                val clickList = LinkedList<String?>()
-                sb.setLength(0)
-                val matcher = AppPattern.imgPattern.matcher(text)
-                while (matcher.find()) {
-                    matcher.group(1)?.let { src ->
-                        val bubbleResult = tryParseForcedBubbleSrcWithClick(src)
-                        srcList.add(bubbleResult.renderSrc)
-                        clickList.add(bubbleResult.click)
-                        matcher.appendReplacement(sb, srcReplaceStr)
-                    }
-                }
-                matcher.appendTail(sb)
-                text = sb.toString()
-                wordCount += text.replace(noWordCountRegex, "").length
-                setTypeText(
-                    book,
-                    text,
-                    contentPaint,
-                    contentPaintTextHeight,
-                    contentPaintFontMetrics,
-                    imageStyle,
-                    srcList = srcList,
-                    clickList = clickList,
-                    bodyHighlightStyles = bodyHighlightStyles.takeIf { !content.contains("<img") },
-                    bodyHighlightStart = bodyHighlightStyles.startAt(contentIndex),
-                )
-            } else {
-                if (isSingleImageStyle && isSetTypedImage) {
-                    isSetTypedImage = false
-                    prepareNextPageIfNeed()
-                }
-                var start = 0
-                val srcList = LinkedList<String>()
-                val clickList = LinkedList<String?>()
-                sb.setLength(0)
-                var isFirstLine = true
-                if (content.contains("<img")) {
-                    val matcher = AppPattern.imgPattern.matcher(text)
-                    while (matcher.find()) {
-                        currentCoroutineContext().ensureActive()
-                        val bubbleResult = tryParseForcedBubbleSrcWithClick(matcher.group(1)!!)
-                        val imgSrc = bubbleResult.renderSrc
-                        val isBubble = ParagraphBubbleRenderer.isBubbleSrc(imgSrc)
-                        var style: String? = if (isBubble) "TEXT" else null
-                        var click: String? = if (isBubble) bubbleResult.click else null
-                        var imgSize = ImageProvider.getImageSize(book, imgSrc, ReadBook.bookSource)
-                        val isAnimated = if (isBubble) false else ImageProvider.isGif(book, imgSrc, ReadBook.bookSource)
-                        val urlMatcher = paramPattern.matcher(imgSrc)
-                        if (urlMatcher.find()) {
-                            var width: String? = null
-                            val urlOptionStr = imgSrc.substring(urlMatcher.end())
-                            GSON.fromJsonObject<Map<String, String>>(urlOptionStr).getOrNull()?.let { map ->
-                                map.forEach { (key, value) ->
-                                    when (key) {
-                                        "style" -> style = value
-                                        "width" -> width = value
-                                        "click" -> click = value
-                                    }
-                                }
-                            }
-                            width?.let {
-                                if (width.endsWith("%")) {
-                                    width.dropLast(1).toIntOrNull()?.let { percentage ->
-                                        val imgWidth = visibleWidth * percentage / 100
-                                        val (sizeHeight, sizeWidth) = imgSize
-                                        imgSize = Size(imgWidth, sizeHeight * imgWidth / sizeWidth)
-                                    }
-                                } else {
-                                    width.toIntOrNull()?.let { width ->
-                                        val (sizeHeight, sizeWidth) = imgSize
-                                        imgSize = Size(width, sizeHeight * width / sizeWidth)
-                                    }
-                                }
-                            }
-                        }
-                        if (style == null) {
-                            style = if (imgSize.width < 80 && imgSize.height < 80) {
-                                "text"
-                            } else {
-                                imageStyle
-                            }
-                        }
-                        if (start < matcher.start()) {
-                            sb.append(text.subSequence(start, matcher.start()))
-                        }
-                        when (style) {
-                            "TEXT" -> {
-                                sb.append(reviewChar)
-                                srcList.add(imgSrc)
-                                clickList.add(click)
-                            }
-                            "text" -> {
-                                sb.append(srcReplaceChar)
-                                srcList.add(imgSrc)
-                                clickList.add(click)
-                            }
-                            else -> {
-                                val textBefore = sb.toString()
-                                if (textBefore.isNotBlank()) {
-                                    wordCount += textBefore.replace(noWordCountRegex, "").length
-                                    setTypeText(
-                                        book,
-                                        sb.toString(),
-                                        contentPaint,
-                                        contentPaintTextHeight,
-                                        contentPaintFontMetrics,
-                                        "TEXT",
-                                        isFirstLine = isFirstLine,
-                                        srcList = srcList,
-                                        clickList = clickList,
-                                    )
-                                    sb.setLength(0)
-                                    isFirstLine = false
-                                }
-                                setTypeImage(
-                                    book,
-                                    imgSrc,
-                                    contentPaintTextHeight,
-                                    style,
-                                    imgSize,
-                                    click,
-                                    isAnimated,
-                                )
-                                isSetTypedImage = true
-                            }
-                        }
-                        start = matcher.end()
-                    }
-                }
-                if (start < content.length) {
-                    if (isSingleImageStyle && isSetTypedImage) {
-                        isSetTypedImage = false
-                        prepareNextPageIfNeed()
-                    }
-                    val textAfter = content.subSequence(start, content.length)
-                    sb.append(textAfter)
-                }
-                text = sb.toString()
-                if (text.isNotBlank()) {
-                    wordCount += text.replace(noWordCountRegex, "").length
-                    setTypeText(
-                        book,
-                        text,
-                        contentPaint,
-                        contentPaintTextHeight,
-                        contentPaintFontMetrics,
-                        "TEXT",
-                        isFirstLine = isFirstLine,
-                        srcList = srcList,
-                        clickList = clickList,
-                        bodyHighlightStyles = bodyHighlightStyles.takeIf { !content.contains("<img") },
-                        bodyHighlightStart = bodyHighlightStyles.startAt(contentIndex),
-                    )
-                }
-            }
-            pendingTextPage.lines.last().isParagraphEnd = true
-            stringBuilder.append("\n")
-        }
+        val wordCount = layoutBodyContents(
+            contents = contents,
+            imageStyle = imageStyle,
+            isTextImageStyle = isTextImageStyle,
+            bodyHighlightStyles = bodyHighlightStyles,
+            breakPageAfterImage = isSingleImageStyle,
+        )
         val chapterWordCount = StringUtils.wordCountFormat(wordCount.toString())
         bookChapter.wordCount = chapterWordCount
         appDb.bookChapterDao.upWordCount(bookChapter.bookUrl, bookChapter.url, chapterWordCount)
@@ -999,6 +945,9 @@ class TextChapterLayout(
                 }
             }
         }
+        // 命中字距：同样挂到字符自身的推进宽度上，StaticLayout 断行与两端对齐才按真实宽度算；
+        // 留白量另存一份，建列时从列范围里剥掉（背景不跟着变宽）
+        applyMatchLetterSpacing(spanned)
         val textColor = ReadBookConfig.textColor
         if (textPaint.color != textColor) {
             textPaint.color = textColor
@@ -1049,6 +998,9 @@ class TextChapterLayout(
                     continue
                 }
                 val charX = staticLayout.getPrimaryHorizontal(charIndex)
+                // 命中字距已算进布局推进宽度，列范围要把它剥掉，背景才不会被留白撑宽
+                val spacingBeforeChar = matchSpacingBefore?.getOrNull(charIndex) ?: 0f
+                val spacingAfterChar = matchSpacingAfter?.getOrNull(charIndex) ?: 0f
                 val textSize = extractTextSize(spanned, charIndex, textPaint.textSize)
                 val textColor = extractTextColor(spanned, charIndex)
                 val linkUrl = extractLinkUrl(spanned, charIndex)
@@ -1073,13 +1025,14 @@ class TextChapterLayout(
                     staticLayout.getPrimaryHorizontal(charIndex + 1)
                 } else {
                     tempPaint.textSize = textSize
-                    // 行尾字符无下一列可取坐标，需按该字符实际字体测宽，保持与绘制一致
+                    // 行尾字符无下一列可取坐标，需按该字符实际字体测宽，保持与绘制一致；
+                    // 该字符自带命中字距时，布局推进宽度里已含留白，量宽时一并补上口径才一致
                     tempPaint.typeface = HighlightFontCache.getTypefaceFor(
                         highlightFontPath,
                         textPaint.typeface,
                     ) ?: textPaint.typeface
                     val charWidth = tempPaint.measureText(char)
-                    charX + charWidth
+                    charX + charWidth + spacingBeforeChar + spacingAfterChar
                 }
                 var needAddText = true
                 spanned.getSpans(charIndex, charIndex + 1, ImageSpan::class.java).firstOrNull()?.let { span ->
@@ -1185,46 +1138,48 @@ class TextChapterLayout(
                     }
                     needAddText = false
                 }
-                // 只认自定义标签用的 ReplacementSpan：邻字外推挂的 HighlightSpacingSpan 不算
+                // 只认自定义标签用的 ReplacementSpan：邻字外推挂的 HighlightSpacingSpan
+                // 与命中字距挂的 BoundarySpacingSpan 都不算
                 spanned.getSpans(charIndex, charIndex + 1, ReplacementSpan::class.java)
-                    .firstOrNull { it !is HighlightSpacingSpan }?.let { _ ->
-                    // 自定义标签
-                    if (char == HR_PLACE_CHAR) {
-                        columns.add(
-                            TextHtmlColumn(
-                                absStartX.toFloat(),
-                                (absStartX + width - paddingRight).toFloat(),
-                                HR_PLACE_STR,
-                                textSize,
-                                textColor,
-                                linkUrl,
-                                underlineMode,
-                                underlineColor,
-                                bgColor = bgColor,
-                                bgImage = bgImage,
-                                bgImageFit = bgImageFit,
-                                bgImageScale = bgImageScale,
-                                npLeft = npLeft,
-                                npTop = npTop,
-                                npRight = npRight,
-                                npBottom = npBottom,
-                                bgBleedMode = bgBleedMode,
-                                bgSpacingLeft = bgSpacingLeft,
-                                bgSpacingRight = bgSpacingRight,
-                                bgSpacingTop = bgSpacingTop,
-                                bgSpacingBottom = bgSpacingBottom,
-                                fontPath = highlightFontPath,
-                            ),
-                        )
-                        needAddText = false
+                    .firstOrNull { it !is HighlightSpacingSpan && it !is BoundarySpacingSpan }?.let { _ ->
+                        // 自定义标签
+                        if (char == HR_PLACE_CHAR) {
+                            columns.add(
+                                TextHtmlColumn(
+                                    absStartX.toFloat(),
+                                    (absStartX + width - paddingRight).toFloat(),
+                                    HR_PLACE_STR,
+                                    textSize,
+                                    textColor,
+                                    linkUrl,
+                                    underlineMode,
+                                    underlineColor,
+                                    bgColor = bgColor,
+                                    bgImage = bgImage,
+                                    bgImageFit = bgImageFit,
+                                    bgImageScale = bgImageScale,
+                                    npLeft = npLeft,
+                                    npTop = npTop,
+                                    npRight = npRight,
+                                    npBottom = npBottom,
+                                    bgBleedMode = bgBleedMode,
+                                    bgSpacingLeft = bgSpacingLeft,
+                                    bgSpacingRight = bgSpacingRight,
+                                    bgSpacingTop = bgSpacingTop,
+                                    bgSpacingBottom = bgSpacingBottom,
+                                    fontPath = highlightFontPath,
+                                ),
+                            )
+                            needAddText = false
+                        }
                     }
-                }
                 if (needAddText) {
                     columns.add(
                         TextHtmlColumn(
-                            absStartX + charX,
-                            // 九宫格"强制"策略给最后一个字加的宽度要扣掉，否则背景会跟着一起变宽
-                            absStartX + charRight - (columnTrimEnd?.getOrNull(charIndex) ?: 0f),
+                            absStartX + charX + spacingBeforeChar,
+                            // 九宫格"强制"外推与命中字距给字符多加的宽度都要扣掉，否则背景会跟着一起变宽
+                            absStartX + charRight -
+                                (columnTrimEnd?.getOrNull(charIndex) ?: 0f) - spacingAfterChar,
                             char,
                             textSize,
                             textColor,
@@ -1542,13 +1497,34 @@ class TextChapterLayout(
      * 与逐段建 SpannableStringBuilder 再 setSpan 的旧方案等价，
      * 但每条规则只产生一个共享样式对象，命中只做数组写入，
      * 排版期逐字符消费改为数组下标访问。
+     *
+     * 拼接时与排版侧保持一致：先把 img 标签压成单个占位字符再拼，
+     * 保证 starts 里的偏移与排版文本逐字符对齐——否则含段评气泡/插图的段落
+     * 会把它后面的段落整体推偏，跨段规则的高亮会落到气泡或错误字符上。
+     *
+     * 占位必须是单字符：排版侧气泡用 reviewChar、小图用 srcReplaceStr（取值为单字符），
+     * 大图不进排版文本而由游标 +1；若把占位改成多字符，偏移会静默错位且不报错。
      */
     private fun buildBodyHighlightStyles(contents: List<String>): BodyHighlightStyles {
+        // 无正文高亮规则时不必拼全文跑正则（styles 为 null，排版期不设置任何样式）
+        if (compiledHighlightRules.none { it.rule.appliesTo(false, book.name, book.origin) }) {
+            return BodyHighlightStyles(null, emptyList())
+        }
         val starts = ArrayList<Int>(contents.size)
         val fullText = StringBuilder()
+        val imgSb = StringBuffer()
         contents.forEachIndexed { index, content ->
             starts.add(fullText.length)
-            fullText.append(content.replace(srcReplaceChar, srcReplacementChar))
+            val text = content.replace(srcReplaceChar, srcReplacementChar)
+            imgSb.setLength(0)
+            val matcher = AppPattern.imgPattern.matcher(text)
+            while (matcher.find()) {
+                // 与排版侧一致：img 标签压缩为单个占位字符（气泡/小图在排版文本里就是单字符，
+                // 大图由排版游标跳过），维持偏移对齐
+                matcher.appendReplacement(imgSb, reviewChar.toString())
+            }
+            matcher.appendTail(imgSb)
+            fullText.append(imgSb)
             if (index != contents.lastIndex) {
                 fullText.append('\n')
             }
@@ -1578,9 +1554,11 @@ class TextChapterLayout(
                 val style = compiled.charStyle
                 val active = styles ?: arrayOfNulls<CharStyle>(text.length).also { styles = it }
                 for (i in start until end) {
+                    // 命中字距只落在命中段首尾字符上：留白属于命中段与邻字之间，段内不加
+                    val charStyle = style.withMatchBoundary(i == start, i == end - 1)
                     active[i] = when (val existing = active[i]) {
-                        null -> style
-                        else -> existing.mergedWith(style)
+                        null -> charStyle
+                        else -> existing.mergedWith(charStyle)
                     }
                 }
             }
@@ -1637,7 +1615,8 @@ class TextChapterLayout(
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
         }
-        if (style.hasDecoration) {
+        // 只设了命中字距的规则同样要带样式 Span：留白靠它传给排版测量
+        if (style.hasDecoration || style.hasLetterSpacing) {
             spannable.setSpan(
                 HighlightStyleSpan(style),
                 start,
@@ -1659,6 +1638,12 @@ class TextChapterLayout(
         isFirstLine: Boolean = true,
         emptyContent: Boolean = false,
         isVolumeTitle: Boolean = false,
+        /**
+         * 是否是「分段后的标题」行：只有正文标题被分段成多行时才为 true。
+         * 这些行之间用独立的标题行距，不跟随正文行距与段距（未分段时标题只有一行，
+         * 行距段距本就不生效，行为与原先完全一致）。
+         */
+        useTitleLineSpacing: Boolean = false,
         srcList: LinkedList<String>? = null,
         clickList: LinkedList<String?>?,
         bodyHighlightStyles: BodyHighlightStyles? = null,
@@ -1689,12 +1674,17 @@ class TextChapterLayout(
         // 九宫格"强制"策略：把左右邻字向外推开一个正文字距。加宽写进 widthsArray 参与断行与两端
         // 对齐，列末尾再按 trimEnd 扣回来，保证背景本身不被撑宽（见 computeNeighborPush）
         // 标题左对齐（且没有被"居中"分支接管）时行首就是正文列左边界，行首匹配要靠整行右移让出背景
-        val titleStartAligned = isTitle && !isMiddleTitle && !isRightTitle &&
-            !emptyContent && !isVolumeTitle &&
+        val titleStartAligned = isTitle &&
+            !isMiddleTitle &&
+            !isRightTitle &&
+            !emptyContent &&
+            !isVolumeTitle &&
             imageStyle?.uppercase() != Book.imgStyleSingle
         // 标题右对齐时行末（最后一行/单行）就是正文列右边界，行末匹配要靠整行左移让出背景
-        val titleEndAligned = isTitle && isRightTitle &&
-            !emptyContent && !isVolumeTitle &&
+        val titleEndAligned = isTitle &&
+            isRightTitle &&
+            !emptyContent &&
+            !isVolumeTitle &&
             imageStyle?.uppercase() != Book.imgStyleSingle
         // 正文段首无缩进时行首同样是正文列左边界，行首匹配也要整行右移让出背景（段首带缩进时走
         // computeNeighborPush 的缩进右移路径；被图片分割出的续段首行没有缩进、同样适用）；
@@ -1711,18 +1701,48 @@ class TextChapterLayout(
         ) { index -> widthsArray.getOrElse(index) { 0f } }
         columnTrimEnd = neighborPush?.trimEnd
         columnIndentExtra = neighborPush?.indentAdd ?: 0f
+        // 逐列排版在加字符时直接按字符样式让出命中字距，不需要 HTML 路径那份坐标修正
+        matchSpacingBefore = null
+        matchSpacingAfter = null
         neighborPush?.let { push ->
             for (i in push.widthAdd.indices) {
                 if (push.widthAdd[i] != 0f) widthsArray[i] += push.widthAdd[i]
             }
         }
-        val layout = if (useZhLayout) {
-            val (words, widths) = measureTextSplit(text, widthsArray)
+        // 命中字距要计入断行，否则行尾命中时整行会被压窄、与预览的换行位置不一致；
+        // 但列位置在加字符时按留白让位（见 addCharsToLine*），所以留白只并进"断行用的副本"，
+        // 不污染 widthsArray，避免同一份留白被算两次
+        // 注意 widthsArray 是复用缓存，长度可能大于 text.length（见 allocateFloatArray，
+        // 上一段更长时尾部留下的还是脏数据），这里只能按文本长度取值
+        val matchSpacingWidths = charStyles.matchSpacingWidths(text.length)
+        val layoutWidthsArray = if (matchSpacingWidths == null) {
+            widthsArray
+        } else {
+            FloatArray(text.length) { index ->
+                widthsArray.getOrElse(index) { 0f } + matchSpacingWidths[index]
+            }
+        }
+        // 标点允许行首是「无视中文标点禁则」的诉求，只有自研断行器能实现（StaticLayout 由平台
+        // 按 UAX#14 硬编码避头尾，无 API 可关），因此该开关开启时强制走 ZhLayout
+        val layout = if (useZhLayout || allowPunctAtLineStart) {
+            val (words, widths) = measureTextSplit(text, layoutWidthsArray)
             val indentSize = if (isFirstLine) paragraphIndent.length else 0
-            ZhLayout(text, textPaint, visibleWidth, words, widths, indentSize)
+            ZhLayout(
+                text,
+                textPaint,
+                visibleWidth,
+                words,
+                widths,
+                indentSize,
+                ignorePunctRules = allowPunctAtLineStart,
+            )
         } else {
             StaticLayout(
-                buildFontAwareLayoutText(text, charStyles, neighborPush?.widthAdd),
+                buildFontAwareLayoutText(
+                    text,
+                    charStyles,
+                    mergeWidthAdd(neighborPush?.widthAdd, matchSpacingWidths),
+                ),
                 textPaint,
                 visibleWidth,
                 Layout.Alignment.ALIGN_NORMAL,
@@ -1768,10 +1788,19 @@ class TextChapterLayout(
         }
         for (lineIndex in 0 until layout.lineCount) {
             val textLine = TextLine(isTitle = isTitle)
-            prepareNextPageIfNeed(durY + textHeight)
+            // 测量用的画笔就是本行绘制用的画笔：标题分段次行在这里落下缩放后的字号，
+            // 否则绘制层按 isTitle 回退到首行标题画笔，次行字号调了不生效
+            textLine.lineTextPaint = textPaint
             val lineStart = layout.getLineStart(lineIndex)
             val lineEnd = layout.getLineEnd(lineIndex)
             val lineText = text.substring(lineStart, lineEnd)
+            // 命中行行距：包含命中的行才加，同一行内上/下留白各取较大值
+            val (highlightLineTop, highlightLineBottom) =
+                extractLineSpacing(charStyles, lineStart, lineEnd)
+            // 命中行行距也要算进翻页判断，否则命中行落在页底时会被推到版面外看不见
+            prepareNextPageIfNeed(durY + highlightLineTop + textHeight + highlightLineBottom)
+            // 本行命中字距实际占的宽度：两端对齐与标题对齐的基准都要含它，否则整行右侧溢出
+            val lineMatchSpacing = charStyles.measureLineMatchSpacing(lineStart, lineEnd)
             val (words, widths) = measureTextSplit(lineText, widthsArray, lineStart)
             val desiredWidth = widths.fastSum()
             textLine.text = lineText
@@ -1796,15 +1825,68 @@ class TextChapterLayout(
                 0f
             }
             // 行尾要压回 visibleWidth - endBleed 才放得下背景右缘；末行右侧空白不足时才需要压缩
+            // （行宽判断同样要含命中字距，留白是真实占位）
             val endSqueezeNeeded = endBleed > 0f &&
-                (visibleWidth - lineStartExtra - desiredWidth) < endBleed
+                (visibleWidth - lineStartExtra - desiredWidth - lineMatchSpacing) < endBleed
+            // 行末落在九宫格气泡段里（匹配延续到下一行）：行末没有邻字可推（computeNeighborPush 的
+            // widthAdd 会落到下一行首字上，对本行无效）、也没有段末压缩可借。参考 MD3 分支：排版期
+            // 把角装饰宽度让出来——两端对齐按负 residual 压缩行宽、自然排列由 exceed 压回——
+            // 行末照常画出角，不再溢出正文列右边界被裁掉。预留量与绘制层外扩口径一致：
+            // min(角厚, 一个字宽) + 手动右间距（nineSliceSideWidth 已按字号夹一次）；
+            // 严格策略不外扩、不预留；段末行走上面的 endBleed 分支、标题走 titleEndExtra，都不重复算
+            val wrapEndBleed = if (!isTitle && lineIndex < layout.lineCount - 1 && lineEnd > lineStart) {
+                val endStyle = charStyles?.getOrNull(lineEnd - 1)
+                if (endStyle?.bgImage?.isNotEmpty() == true &&
+                    endStyle.bgBleedMode != HighlightRule.BLEED_STRICT
+                ) {
+                    TextLine.getBgBitmap(endStyle.bgImage)?.let { bitmap ->
+                        TextLine.nineSliceSideWidth(
+                            bitmap,
+                            endStyle.npLeft,
+                            endStyle.npRight,
+                            textPaint.textSize,
+                        )[1] + (endStyle.bgSpacingRight * textPaint.textSize).coerceAtLeast(0f)
+                    } ?: 0f
+                } else {
+                    0f
+                }
+            } else {
+                0f
+            }
+            // 行首落在九宫格气泡段里（续行行首）：行首没有邻字可推（computeNeighborPush 的
+            // widthAdd 落在上一行末字上，对本行无效），强制策略的左角会溢出正文列左边界被裁掉。
+            // 参考 MD3 分支：把行内容整体右移左角宽——两端对齐把右移量同步补进 desiredWidth
+            // （行尾仍落在正文列右边界，行内容被压缩让位）、自然排列超出时由 exceed 压回。
+            // 预留量 = min(左角厚, 一个字宽) + 手动左间距，与绘制层强制外扩口径一致；
+            // 智能策略行首只外扩 0.1em 最小兜底量（不随预留变大）、严格策略不外扩，都不需要预留；
+            // 段首行（lineStart == 0）的行首匹配由 lineStartAdd / indentAdd 机制负责，不在这里重复算
+            val wrapStartBleed = if (!isTitle && lineStart > 0) {
+                val startStyle = charStyles?.getOrNull(lineStart)
+                if (startStyle?.bgImage?.isNotEmpty() == true &&
+                    startStyle.bgBleedMode == HighlightRule.BLEED_FORCE
+                ) {
+                    TextLine.getBgBitmap(startStyle.bgImage)?.let { bitmap ->
+                        TextLine.nineSliceSideWidth(
+                            bitmap,
+                            startStyle.npLeft,
+                            startStyle.npRight,
+                            textPaint.textSize,
+                        )[0] + (startStyle.bgSpacingLeft * textPaint.textSize).coerceAtLeast(0f)
+                    } ?: 0f
+                } else {
+                    0f
+                }
+            } else {
+                0f
+            }
             when (lineIndex) {
                 0 if layout.lineCount > 1 && !isTitle && isFirstLine -> {
                     // 多行的第一行 非标题
                     addCharsToLineFirst(
                         book, absStartX, textLine, words, textPaint,
-                        desiredWidth, widths, srcList, clickList, charStyles, lineStart,
+                        desiredWidth, lineMatchSpacing, widths, srcList, clickList, charStyles, lineStart,
                         lineStartExtra,
+                        wrapEndBleed,
                     )
                 }
                 layout.lineCount - 1 -> {
@@ -1816,25 +1898,29 @@ class TextChapterLayout(
                                 emptyContent ||
                                 isVolumeTitle ||
                                 imageStyle?.uppercase() == Book.imgStyleSingle -> {
-                                (visibleWidth - desiredWidth) / 2
+                                (visibleWidth - desiredWidth - lineMatchSpacing) / 2
                             }
                             // 右对齐：扣掉段末匹配让出的外扩量，背景右侧边缘正好落在正文列右边界；
                             // 行满时扣成负数会把左侧文字挤进页边距，改为保住文字、外扩量部分溢出
-                            isRightTitle -> (visibleWidth - desiredWidth - titleEndExtra).coerceAtLeast(0f)
+                            isRightTitle -> (visibleWidth - desiredWidth - lineMatchSpacing - titleEndExtra)
+                                .coerceAtLeast(0f)
                             else -> lineStartExtra
                         }
                     } else {
-                        // 单行正文段落同样可能吃到行首匹配的整行右移
-                        if (lineIndex == 0) lineStartExtra else 0f
+                        // 单行正文段落同样可能吃到行首匹配的整行右移；
+                        // 行首落在气泡段内时整体右移 wrapStartBleed 让出左角（下方两个分支共用）
+                        (if (lineIndex == 0) lineStartExtra else 0f) + wrapStartBleed
                     }
                     if (!isTitle && textFullJustify && endSqueezeNeeded) {
                         // 末行右端放不下段末外扩：走两端对齐的压缩分布。addCharsToLineMiddle 的
                         // 行尾基准是 visibleWidth，desiredWidth 补上全部外扩量后 residual 恒为负、
-                        // 行尾正好落在 visibleWidth - endBleed，背景右缘贴住正文列右边界
+                        // 行尾正好落在 visibleWidth - endBleed，背景右缘贴住正文列右边界。
+                        // 这里的负 residual 是刻意压缩，clampNegativeResidual 必须关掉
                         addCharsToLineMiddle(
                             book, absStartX, textLine, words, textPaint,
-                            desiredWidth + startX + endBleed, startX,
+                            desiredWidth + startX + endBleed + lineMatchSpacing, startX,
                             widths, srcList, clickList, charStyles, lineStart,
+                            clampNegativeResidual = false,
                         )
                     } else {
                         addCharsToLineNatural(
@@ -1851,9 +1937,9 @@ class TextChapterLayout(
                                 emptyContent ||
                                 isVolumeTitle ||
                                 imageStyle?.uppercase() == Book.imgStyleSingle -> {
-                                (visibleWidth - desiredWidth) / 2
+                                (visibleWidth - desiredWidth - lineMatchSpacing) / 2
                             }
-                            isRightTitle -> visibleWidth - desiredWidth
+                            isRightTitle -> visibleWidth - desiredWidth - lineMatchSpacing
                             else -> lineStartExtra
                         }
                         addCharsToLineNatural(
@@ -1862,11 +1948,18 @@ class TextChapterLayout(
                         )
                     } else {
                         // 中间行；续段（被图片分割出的残段）首行没有缩进、同样可能吃到行首匹配的
-                        // 整行右移，desiredWidth 同步补上右移量让行尾仍落在正文列右边界
+                        // 整行右移，desiredWidth 同步补上右移量、命中字距一并补上，
+                        // 让行尾仍落在正文列右边界（留白已参与自然换行，不允许再压负 residual）；
+                        // 行首/行末落在气泡段内时再补各自的预留量（行首右移让出左角、行末压缩让出
+                        // 右角），都是刻意的负 residual（行首/行末没有邻字可推）
                         addCharsToLineMiddle(
                             book, absStartX, textLine, words, textPaint,
-                            desiredWidth + lineStartExtra, lineStartExtra,
+                            desiredWidth + lineStartExtra + wrapStartBleed + lineMatchSpacing,
+                            lineStartExtra + wrapStartBleed,
                             widths, srcList, clickList, charStyles, lineStart,
+                            clampNegativeResidual = lineMatchSpacing > 0f &&
+                                wrapEndBleed <= 0f && wrapStartBleed <= 0f,
+                            wrapEndBleed = wrapEndBleed,
                         )
                     }
                 }
@@ -1876,15 +1969,49 @@ class TextChapterLayout(
             }
             calcTextLinePosition(textPages, textLine, stringBuilder.length)
             stringBuilder.append(lineText)
-            textLine.upTopBottom(durY, textHeight, fontMetrics)
+            // 上留白把整行下移，下留白加在行后：命中行与上下行之间留出空白，行盒本身高度不变
+            textLine.upTopBottom(durY + highlightLineTop, textHeight, fontMetrics)
+            textLine.useTitleLineSpacing = useTitleLineSpacing
             val textPage = pendingTextPage
             textPage.addLine(textLine)
-            durY += textHeight * lineSpacingExtra
+            // 分段后的标题行之间用独立的标题行距；其余行（正文、未分段的单行标题）跟随正文行距
+            val lineSpacing = if (useTitleLineSpacing) titleLineSpacing else lineSpacingExtra
+            durY += highlightLineTop + textHeight * lineSpacing + highlightLineBottom
             if (textPage.height < durY) {
                 textPage.height = durY
             }
         }
-        durY += textHeight * paragraphSpacing / 10f
+        // 分段后的标题行之间不加正文段距；其余段落照旧
+        if (!useTitleLineSpacing) {
+            durY += textHeight * paragraphSpacing / 10f
+        }
+    }
+
+    /** 合并两份"额外宽度"数组（九宫格外推 + 命中字距），都为 null 时返回 null */
+    private fun mergeWidthAdd(a: FloatArray?, b: FloatArray?): FloatArray? = when {
+        a == null -> b
+        b == null -> a
+        else -> FloatArray(a.size) { a[it] + b.getOrElse(it) { 0f } }
+    }
+
+    /**
+     * 命中行上下行距：取 [start, end) 范围内命中字符给出的上/下留白（px），无命中行为 (0, 0)。
+     */
+    private fun extractLineSpacing(
+        charStyles: Array<CharStyle?>?,
+        start: Int,
+        end: Int,
+    ): Pair<Float, Float> {
+        if (charStyles == null || end <= start) return 0f to 0f
+        var top = 0f
+        var bottom = 0f
+        for (index in start.coerceAtLeast(0) until minOf(end, charStyles.size)) {
+            val style = charStyles[index] ?: continue
+            if (!style.lineSpacingEnabled) continue
+            if (style.lineSpacingTop > top) top = style.lineSpacingTop
+            if (style.lineSpacingBottom > bottom) bottom = style.lineSpacingBottom
+        }
+        return top to bottom
     }
 
     private fun calcTextLinePosition(
@@ -1920,6 +2047,8 @@ class TextChapterLayout(
         textPaint: TextPaint,
         /**自然排版长度**/
         desiredWidth: Float,
+        /** 本行命中字距占的宽度：两端对齐的剩余宽度要扣掉它 **/
+        lineMatchSpacing: Float,
         textWidths: List<Float>,
         srcList: LinkedList<String>?,
         clickList: LinkedList<String?>?,
@@ -1927,12 +2056,15 @@ class TextChapterLayout(
         lineStart: Int,
         /** 行首匹配让出的外扩量：整行右移让出背景（与标题左对齐同理，正文仅无缩进的段首会出现） **/
         startExtra: Float = 0f,
+        /** 行末落在气泡段内时预留的角装饰宽度（见调用方 wrapEndBleed） **/
+        wrapEndBleed: Float = 0f,
     ) {
         var x = startExtra
         if (!textFullJustify) {
             addCharsToLineNatural(
                 book, absStartX, textLine, words,
                 x, true, textWidths, srcList, clickList, charStyles, lineStart,
+                extraRightMargin = wrapEndBleed,
             )
             return
         }
@@ -1959,8 +2091,11 @@ class TextChapterLayout(
             addCharsToLineMiddle(
                 book, absStartX, textLine, text1, textPaint,
                 // 整行右移让出背景后，两端对齐的终点要扣回同样的量，行尾仍落在正文列右边界
-                //（有缩进时 startExtra 恒为 0，缩进路径不受影响）
-                desiredWidth + startExtra, x, textWidths1, srcList, clickList, charStyles, lineStart + bodyIndent.length,
+                // （有缩进时 startExtra 恒为 0，缩进路径不受影响）
+                desiredWidth + startExtra + lineMatchSpacing, x, textWidths1, srcList, clickList,
+                charStyles, lineStart + bodyIndent.length,
+                clampNegativeResidual = lineMatchSpacing > 0f && wrapEndBleed <= 0f,
+                wrapEndBleed = wrapEndBleed,
             )
         }
     }
@@ -1974,7 +2109,10 @@ class TextChapterLayout(
         textLine: TextLine,
         words: List<String>,
         textPaint: TextPaint,
-        /**自然排版长度**/
+        /**
+         * 自然排版长度：字形宽度之和，再加上行首让位量与本行命中字距（调用方已补）。
+         * 命中字距必须算进来，否则两端对齐后整行会多出留白那么宽，高亮文字从右侧溢出
+         */
         desiredWidth: Float,
         /**起始x坐标**/
         startX: Float,
@@ -1983,16 +2121,32 @@ class TextChapterLayout(
         clickList: LinkedList<String?>?,
         charStyles: Array<CharStyle?>?,
         lineStart: Int,
+        /**
+         * 是否禁止 residual 为负（只有带命中字距的行才传 true）。
+         *
+         * 命中字距已经参与自然换行，再按负 residual 分配等于把正文字符压到一起（字挤在一起）；
+         * 而**刻意压缩整行**给段末外扩让位的分支仍然是负 residual（见 setTypeText 的
+         * endSqueezeNeeded 分支），所以默认保持旧行为、由调用方决定。
+         */
+        clampNegativeResidual: Boolean = false,
+        /** 行末落在气泡段内时预留的角装饰宽度：两端对齐按负 residual 压缩行宽让出，
+         *  自然排列由 exceed 压回（见调用方 wrapEndBleed 的注释） */
+        wrapEndBleed: Float = 0f,
     ) {
         if (!textFullJustify) {
             addCharsToLineNatural(
                 book, absStartX, textLine, words,
                 startX, false, textWidths, srcList,
                 clickList, charStyles, lineStart,
+                extraRightMargin = wrapEndBleed,
             )
             return
         }
-        val residualWidth = visibleWidth - desiredWidth
+        // 行末预留量让 residual 额外变负：两端对齐把行压缩 wrapEndBleed 宽，行尾正好落在
+        // 正文列右边界 - wrapEndBleed，气泡右缘（文字 + 外扩）完整落在列内不被裁掉
+        val residualWidth = (visibleWidth - desiredWidth - wrapEndBleed).let {
+            if (clampNegativeResidual && wrapEndBleed <= 0f) it.coerceAtLeast(0f) else it
+        }
         val spaceSize = words.count { it == " " }
         textLine.startX = absStartX + startX
         if (spaceSize > 1) {
@@ -2002,6 +2156,10 @@ class TextChapterLayout(
             for (index in words.indices) {
                 val char = words[index]
                 val cw = textWidths[index]
+                // 命中字距：留白加在命中段与邻字之间（命中段跨行时行首/行尾同样让出），
+                // 不计入字符列本身，背景也就不会跟着变宽
+                val charIndex = lineStart + index
+                x += charStyles.lineSpacingBefore(charIndex, index == 0)
                 val x1 = if (char == " ") {
                     if (index != words.lastIndex) (x + cw + d) else (x + cw)
                 } else {
@@ -2010,9 +2168,9 @@ class TextChapterLayout(
                 addCharToLine(
                     book, absStartX, textLine, char,
                     x, x1, index + 1 == words.size, srcList,
-                    clickList, charStyles, lineStart + index,
+                    clickList, charStyles, charIndex,
                 )
-                x = x1
+                x = x1 + charStyles.lineSpacingAfter(charIndex, index == words.lastIndex)
             }
         } else {
             val gapCount: Int = words.lastIndex
@@ -2023,13 +2181,17 @@ class TextChapterLayout(
             for (index in words.indices) {
                 val char = words[index]
                 val cw = textWidths[index]
+                // 命中字距：留白加在命中段与邻字之间（命中段跨行时行首/行尾同样让出），
+                // 不计入字符列本身，背景也就不会跟着变宽
+                val charIndex = lineStart + index
+                x += charStyles.lineSpacingBefore(charIndex, index == 0)
                 val x1 = if (index != words.lastIndex) (x + cw + d) else (x + cw)
                 addCharToLine(
                     book, absStartX, textLine, char,
                     x, x1, index + 1 == words.size, srcList,
-                    clickList, charStyles, lineStart + index,
+                    clickList, charStyles, charIndex,
                 )
-                x = x1
+                x = x1 + charStyles.lineSpacingAfter(charIndex, index == words.lastIndex)
             }
         }
         exceed(absStartX, textLine, words)
@@ -2050,6 +2212,8 @@ class TextChapterLayout(
         clickList: LinkedList<String?>?,
         charStyles: Array<CharStyle?>?,
         lineStart: Int,
+        /** 行末落在气泡段内时预留的角装饰宽度（见调用方 wrapEndBleed） */
+        extraRightMargin: Float = 0f,
     ) {
         val indentLength = paragraphIndent.length
         var x = startX
@@ -2057,6 +2221,10 @@ class TextChapterLayout(
         for (index in words.indices) {
             val char = words[index]
             val cw = textWidths[index]
+            // 命中字距：留白加在命中段与邻字之间（命中段跨行时行首/行尾同样让出），
+            // 不计入字符列本身，背景也就不会跟着变宽
+            val charIndex = lineStart + index
+            x += charStyles.lineSpacingBefore(charIndex, index == 0)
             val x1 = x + cw
             addCharToLine(
                 book,
@@ -2069,14 +2237,14 @@ class TextChapterLayout(
                 srcList,
                 clickList,
                 charStyles,
-                lineStart + index,
+                charIndex,
             )
-            x = x1
+            x = x1 + charStyles.lineSpacingAfter(charIndex, index == words.lastIndex)
             if (hasIndent && index == indentLength - 1) {
                 textLine.indentWidth = x
             }
         }
-        exceed(absStartX, textLine, words)
+        exceed(absStartX, textLine, words, extraRightMargin)
     }
 
     /**
@@ -2176,7 +2344,13 @@ class TextChapterLayout(
     /**
      * 超出边界处理
      */
-    private fun exceed(absStartX: Int, textLine: TextLine, words: List<String>) {
+    private fun exceed(
+        absStartX: Int,
+        textLine: TextLine,
+        words: List<String>,
+        /** 行末落在气泡段内时预留的角装饰宽度：行尾连同它一起压回正文列右边界内（参考 MD3 分支） */
+        extraRightMargin: Float = 0f,
+    ) {
         var size = words.size
         if (size < 2) return
         val visibleEnd = absStartX + visibleWidth
@@ -2189,7 +2363,7 @@ class TextChapterLayout(
         } else {
             columns.last()
         }
-        val endX = endColumn.end.roundToInt()
+        val endX = endColumn.end.roundToInt() + extraRightMargin.roundToInt()
         if (endX > visibleEnd) {
             textLine.exceed = true
             val cc = (endX - visibleEnd) / size
@@ -2277,18 +2451,22 @@ class TextChapterLayout(
         val npRight: Float,
     )
 
-    private fun CharStyle.isForcedBleed(): Boolean =
-        bgImage.isNotEmpty() && bgImageFit == bgImageFitNine &&
-            bgBleedMode == HighlightRule.BLEED_FORCE
+    private fun CharStyle.isForcedBleed(): Boolean = bgImage.isNotEmpty() &&
+        bgImageFit == bgImageFitNine &&
+        bgBleedMode == HighlightRule.BLEED_FORCE
 
-    private fun CharStyle?.sameBleedAs(other: CharStyle): Boolean =
-        this != null && bgImage == other.bgImage && bgImageFit == other.bgImageFit &&
-            bgBleedMode == other.bgBleedMode && npLeft == other.npLeft && npRight == other.npRight &&
-            bgSpacingLeft == other.bgSpacingLeft && bgSpacingRight == other.bgSpacingRight
+    private fun CharStyle?.sameBleedAs(other: CharStyle): Boolean = this != null &&
+        bgImage == other.bgImage &&
+        bgImageFit == other.bgImageFit &&
+        bgBleedMode == other.bgBleedMode &&
+        npLeft == other.npLeft &&
+        npRight == other.npRight &&
+        bgSpacingLeft == other.bgSpacingLeft &&
+        bgSpacingRight == other.bgSpacingRight
 
-    private fun HighlightStyleSpan.isForcedBleed(): Boolean =
-        bgImage.isNotEmpty() && bgImageFit == bgImageFitNine &&
-            bgBleedMode == HighlightRule.BLEED_FORCE
+    private fun HighlightStyleSpan.isForcedBleed(): Boolean = bgImage.isNotEmpty() &&
+        bgImageFit == bgImageFitNine &&
+        bgBleedMode == HighlightRule.BLEED_FORCE
 
     /** 从整章字符样式数组里收集需要"推开邻字"的九宫格强制段 */
     private fun collectForcedBleedSegments(charStyles: Array<CharStyle?>?): List<BleedSegment> {
@@ -2305,8 +2483,13 @@ class TextChapterLayout(
             while (end < charStyles.size && charStyles[end].sameBleedAs(style)) end++
             segments.add(
                 BleedSegment(
-                    index, end, style.bgImage,
-                    style.bgSpacingLeft, style.bgSpacingRight, style.npLeft, style.npRight,
+                    index,
+                    end,
+                    style.bgImage,
+                    style.bgSpacingLeft,
+                    style.bgSpacingRight,
+                    style.npLeft,
+                    style.npRight,
                 ),
             )
             index = end
@@ -2324,13 +2507,55 @@ class TextChapterLayout(
             if (start < end) {
                 segments.add(
                     BleedSegment(
-                        start, end, span.bgImage,
-                        span.bgSpacingLeft, span.bgSpacingRight, span.npLeft, span.npRight,
+                        start,
+                        end,
+                        span.bgImage,
+                        span.bgSpacingLeft,
+                        span.bgSpacingRight,
+                        span.npLeft,
+                        span.npRight,
                     ),
                 )
             }
         }
         return segments
+    }
+
+    /**
+     * 把命中字距挂到 HTML 段落的字符上，并记下每字符的留白量。
+     *
+     * 命中段首字符带左侧留白、尾字符带右侧留白（描边拆开是为了让留白落在命中段外侧，
+     * 而不是挤进命中段内部）；重叠规则同一侧取较大值。
+     */
+    private fun applyMatchLetterSpacing(spanned: Spannable) {
+        matchSpacingBefore = null
+        matchSpacingAfter = null
+        val spans = spanned.getSpans(0, spanned.length, HighlightStyleSpan::class.java)
+            .filter { it.letterSpacingBefore > 0f || it.letterSpacingAfter > 0f }
+        if (spans.isEmpty()) return
+        val before = FloatArray(spanned.length)
+        val after = FloatArray(spanned.length)
+        spans.forEach { span ->
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            if (start < 0 || end <= start || start >= spanned.length) return@forEach
+            if (span.letterSpacingBefore > before[start]) before[start] = span.letterSpacingBefore
+            val lastIndex = end - 1
+            if (lastIndex in after.indices && span.letterSpacingAfter > after[lastIndex]) {
+                after[lastIndex] = span.letterSpacingAfter
+            }
+        }
+        for (index in before.indices) {
+            if (before[index] <= 0f && after[index] <= 0f) continue
+            spanned.setSpan(
+                BoundarySpacingSpan(before[index], after[index]),
+                index,
+                index + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        matchSpacingBefore = before
+        matchSpacingAfter = after
     }
 
     /**
@@ -2401,7 +2626,10 @@ class TextChapterLayout(
         segments.forEach { segment ->
             val bitmap = TextLine.getBgBitmap(segment.bgImage) ?: return@forEach
             val sides = TextLine.nineSliceSideWidth(
-                bitmap, segment.npLeft, segment.npRight, textSize,
+                bitmap,
+                segment.npLeft,
+                segment.npRight,
+                textSize,
             )
             val spacingLeft = segment.spacingLeft * textSize
             val spacingRight = segment.spacingRight * textSize
@@ -2517,6 +2745,11 @@ class TextChapterLayout(
                 bgSpacingRight = style.bgSpacingRight,
                 bgSpacingTop = style.bgSpacingTop,
                 bgSpacingBottom = style.bgSpacingBottom,
+                letterSpacingBefore = style.letterSpacingBefore,
+                letterSpacingAfter = style.letterSpacingAfter,
+                lineSpacingEnabled = style.lineSpacingEnabled,
+                lineSpacingTop = style.lineSpacingTop,
+                lineSpacingBottom = style.lineSpacingBottom,
                 font = style.font,
             )
         }
@@ -2902,6 +3135,9 @@ class TextChapterLayout(
             """createSvg2?\s*\((?:[^,)]*,){3}\s*([0-9]{1,8})""",
             RegexOption.IGNORE_CASE,
         )
+
+        /** 宽高均小于该值的图片按文字内嵌（text）样式排版 */
+        private const val SMALL_IMAGE_THRESHOLD_PX = 80
         const val PARAGRAPH_BUBBLE_PREFIX = "dp:"
         val FORCED_BUBBLE_TYPES = setOf(
             "qd",
