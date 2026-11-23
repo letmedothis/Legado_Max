@@ -168,16 +168,16 @@ jobs:
 
             case "${{ matrix.type }}" in
               release)
-                output_name="legado_测试版_${VERSION}_原包名${abi_part}.apk"
+                output_name="legado_AppMax_${VERSION}${abi_part}.apk"
                 ;;
               releaseS)
-                output_name="legado_正式版_${VERSION}_共存${abi_part}.apk"
+                output_name="legado_AppS_${VERSION}${abi_part}.apk"
                 ;;
               releaseLegacy)
-                output_name="legado_兼容版_${VERSION}_旧版覆盖${abi_part}.apk"
+                output_name="legado_AppLegacy_${VERSION}${abi_part}.apk"
                 ;;
               debug)
-                output_name="legado_Debug调试包_${VERSION}${abi_part}.apk"
+                output_name="legado_AppMaxDebug_${VERSION}${abi_part}.apk"
                 ;;
             esac
             cp "$file" "apk/$output_name"
@@ -209,10 +209,17 @@ jobs:
           merge-multiple: true
 
       - name: Verify APK assets
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         shell: bash
         run: |
           find all_apks -type f -name '*.apk' -print
-          test -n "$(find all_apks -type f -name '*.apk' -print -quit)"
+          for variant in AppMax AppS AppLegacy; do
+            for abi in arm64-v8a armeabi-v7a universal; do
+              test -s "all_apks/legado_${variant}_${RELEASE_VERSION}_${abi}.apk"
+            done
+          done
+          test -s "all_apks/legado_AppMaxDebug_${RELEASE_VERSION}_universal.apk"
 
       - name: Publish GitHub Release
         env:
