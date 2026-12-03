@@ -6,7 +6,7 @@
 
 1. 完整阅读 `AGENTS.md`、`CLAUDE.md` 和 `docs/project-rules/README.md`，按检查领域读取对应规范。
 2. 执行 `git status --short --branch`、`git branch --show-current`、`git log --oneline --decorate -30`。
-3. 当前分支应为 `my-changes`。优先审查 `my-changes` 相对 `main` 的变化；确认引用存在后使用 `git diff --merge-base main my-changes`。不得为了获得远端引用擅自改写历史。
+3. 以 `main` 为开发基线。功能分支核对相对 `main` 的变化，`main` 上按指定提交或已确认的 `origin/main` 基线检查。先确认引用与工作区状态。
 4. 先定位模块接口、构建配置和同类实现，再进入实现细节。源码与文档不一致时以源码为准，并指出文档风险。
 
 ## 检查范围
@@ -23,7 +23,7 @@
 - 阅读核心流程中的章节/页码/缓存/进度/书签/高亮状态竞争。
 - Android API 23～37 兼容性、权限、存储、PendingIntent、前台服务、edge-to-edge、16KB page size 和 native 库。
 - Release/R8/ProGuard、反射、序列化、Room、Rhino、JNI/Cronet 的仅 Release 风险。
-- `my-changes` 相对 `main` 的调用方破坏、行为回归和无文本冲突的语义差异。
+- 改动相对目标基线的调用方兼容性、行为回归与合并语义差异。
 
 重点查看 `ReadBook`、`CacheBook`、`AudioPlay`、`help/coroutine`、Repository/DAO、WebBook、WebSocket、Rhino 和最近修改文件。不要用关键词命中代替调用链分析。
 

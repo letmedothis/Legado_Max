@@ -25,24 +25,9 @@
 | Gradle      | 使用项目自带 wrapper（Windows 用 `gradlew.bat`）                                  |
 | Node / pnpm | 仅改 `modules/web/`（内置 HTTP/WS 前端，Vue 3 + Vite）时需要：Node ≥ 20、pnpm ≥ 9 |
 
-### 首次构建
+### 开发与验证
 
-Cronet 原生库不随仓库分发，**首次构建前必须先下载**：
-
-```bash
-./gradlew app:downloadCronet   # Windows: gradlew.bat app:downloadCronet
-./gradlew assembleDebug        # Debug 构建（默认 flavor：appMax）
-./gradlew installAppMaxDebug   # 安装到已连接设备
-```
-
-常用验证命令：
-
-```bash
-./gradlew test     # 单元测试（JVM）
-./gradlew lint     # Android Lint，本地最后一道门禁
-```
-
-> **本地验证顺序：先 `test` 再 `lint`**。CI 中 lint 通过是「完成」的一部分。构建命令全表、三个 flavor、Web 前端命令见 [`docs/project-rules/build-commands.md`](docs/project-rules/build-commands.md)。
+本项目以 `main` 独立维护，本地编写代码和测试。运行调试、测试、lint 和打包由 GitHub Actions 完成。打开目标为 `main` 的 PR 后，可在 Checks 看质量检查结果，在 Actions 工件下载测试 APK。主分支与手动发布入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
 
 ### Product Flavors
 
@@ -71,7 +56,7 @@ Cronet 原生库不随仓库分发，**首次构建前必须先下载**：
 - 单元测试放 `app/src/test/`，仪器测试放 `app/src/androidTest/`。
 - Mock 用 Mockk，协程测试用 kotlinx-coroutines-test。
 - **覆盖率数字不作验收指标**；真实约束是：**新增 ViewModel 或修改状态机的 PR 必须有对应测试**。
-- 环境跑不了仪器测试时不强求就地跑，但需在 PR 里说明。详见 [`docs/project-rules/testing.md`](docs/project-rules/testing.md)。
+- 现有 Actions 缺少仪器测试覆盖时，在 PR 里注明待验证场景。详见 [`docs/project-rules/testing.md`](docs/project-rules/testing.md)。
 
 ### 界面文案与多语言
 
@@ -102,7 +87,7 @@ npm run commit   # 交互式生成合规 commit message
 ## 5. 提交 Pull Request
 
 1. 从 `main` 切出功能分支，一个 PR 只做一件事，保持 diff 聚焦。
-2. 提交前：`./gradlew test` → `./gradlew lint` 本地跑通。
+2. 提交前检查 diff，打开 PR 后以目标提交的 Actions 结果核对单测和 lint。
 3. 打开 PR，按模板勾选 checklist；描述里说明**改了什么、为什么、如何验证**，并关联对应 Issue。
 4. 改动过 Web 服务 / API / 前端行为的，需按 [`e2e-testing-rules.md`](docs/project-rules/e2e-testing-rules.md) 做三层验证并在 PR 里注明结果。
 5. Review 会按两个维度对照：是否符合项目编码规范（Standards）、是否符合需求（Spec）。CI 通过 + 人工 Review 通过后合并。

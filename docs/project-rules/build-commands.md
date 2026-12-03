@@ -6,7 +6,7 @@
 
 ## 1. Gradle 构建命令
 
-Gradle wrapper（Windows 下为 `gradlew.bat`），JDK 17 要求。
+Gradle wrapper（Windows 下为 `gradlew.bat`），JDK 17 要求。本文命令用于定位 CI 中的任务和参数。验证的执行位置遵循 [根级开发约定](../../CLAUDE.md#本地开发与-github-actions)，统一使用 GitHub Actions。
 
 | 命令                                            | 说明                                                                                                                                                            |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,15 +46,14 @@ Gradle wrapper（Windows 下为 `gradlew.bat`），JDK 17 要求。
 
 ## Web 前端（modules/web）
 
-嵌入 HTTP 服务器的前端是 Vue 3 + Vite 应用，构建产物同步到 `app/src/main/assets/web/vue/`。
+嵌入 HTTP 服务器的前端是 Vue 3 + Vite 应用。[Build Web](../../.github/workflows/web.yml) 在 Actions runner 上按锁文件安装依赖，执行类型检查与生产构建，将 `modules/web/dist/` 保存为 `web-assets`。APK 工作流下载同一提交的产物到 runner 的内置资产目录，生成文件通过 Actions 产物交付。
+
+构建任务对应的命令如下，由 Actions 执行。
 
 ```bash
-cd modules/web
-pnpm install        # requires Node >= 20, pnpm >= 9
-pnpm dev            # local dev server with HMR
-pnpm build          # production build + syncs to assets/web/vue/
-pnpm lint:fix       # eslint auto-fix
-pnpm format         # prettier
+pnpm install --frozen-lockfile
+pnpm type-check
+pnpm build-only
 ```
 
 ## Build Variants（3 个 flavor）

@@ -2,21 +2,21 @@
 
 > 本文档记录 `.github/workflows/` 下各 workflow 的职责与触发条件，属**工程配置参考**。
 > **什么时候读**：CI 报错、要调整 workflow、想确认发版 / 构建流程时。
-> 注意：CI 中 lint 与编译通过视为"完成"的一部分（本地 `:app:lintAppMaxDebug`、`compileDebugSources` 也要能过）；格式检查（spotless）为可选，不阻塞 CI，见下方清单。
+> 以目标提交的 GitHub Actions 结果确认 lint 与编译状态。验证位置和授权边界见 [根级开发约定](../../CLAUDE.md#本地开发与-github-actions)。格式检查（spotless）为可选，不阻塞 CI，见下方清单。
 
 ## 当前 workflows
 
-| 文件                   | 名称                   | 触发                                                   | 作用                                                                                                        |
-| ---------------------- | ---------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `test.yml`             | Test Build             | push / pull_request / workflow_run / workflow_dispatch | 构建全部 3 个 release flavor；自动创建 GitHub/Gitee 发布，正文 = `updateLog.md` 摘要 + 自动生成的贡献者章节 |
-| `web.yml`              | Build Web              | push / pull_request / workflow_dispatch                | `modules/web/` 有过改动时构建 Vue 前端，并把产物提交到 `app/src/main/assets/web/vue/`                       |
-| `cronet.yml`           | Update Cronet          | schedule / workflow_dispatch                           | 更新 Cronet 原生库                                                                                          |
-| `lint.yaml`            | Quick Lint and Compile | push / pull_request                                    | commit 规范(commitlint) + 编译 + spotless 格式检查(可选) + Android lint + 帮助文档映射校验                  |
-| `unit-test.yaml`       | Unit Test              | push / pull_request                                    | 单元测试                                                                                                    |
-| `build-onlyDebug.yaml` | Build Debug APK | push / pull_request（`my-changes`）/ workflow_dispatch | 构建四种 APK 变体，推送或手动运行时发布开发版预发布包 |
-| `release.yml`          | Release Build 双包打包 | workflow_dispatch                                      | 手动触发，打双包发布（同样带自动生成的贡献者章节）                                                          |
-| `upstream-check.yml`   | Check Upstream Updates | schedule / workflow_dispatch                           | 只检测 `upstream/main` 是否领先 `my-changes`，维护提示 Issue 与 workflow summary，不自动合并或推送 |
-| `stale.yml`            | closeStaleIssue        | schedule / workflow_dispatch                           | 清理 stale issue                                                                                            |
+| 文件 | 名称 | 触发 | 职责 |
+| --- | --- | --- | --- |
+| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug，按更新日志与渠道配置发布。 |
+| `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。 |
+| `build-onlyDebug.yaml` | Build PR and Debug APKs | 目标为 `main` 的 PR 或手动运行 | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。 |
+| `web.yml` | Build Web | APK 工作流调用或手动运行 | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。 |
+| `release.yml` | Release Build 双包打包 | 选择 `main` 手动运行 | 调用相同质量检查和 Web 构建，打包 AppS、AppMax、AppLegacy 后按原发布渠道发布。 |
+
+主分支自动打包由一次 push 进入同一个 workflow。Web 构建是该运行的依赖，Web 和 Android 同时变化时也只执行一次自动 APK 矩阵。旧开发分支发布入口与上游跟踪任务已退役。
+
+GitHub Release 属于本仓库。Gitee 分发仅在本仓库配置 `GITEE_OWNER`、`GITEE_REPO` 和 `GITEE_TOKEN` 时启用。蓝奏云和 Telegram 继续由本仓库对应渠道的配置控制。
 
 ## 发布说明（Release Notes）的组成
 
@@ -50,22 +50,22 @@ CI 里用到的检查工具分散在各 workflow 中，这里集中登记，方�
 
 | 工具 / 检查项                  | 作用                                                                                                             | 配置位置                                                                                                                                           | 在 CI 中的使用                                                                                          | 状态                                                                                     |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| commitlint                     | 提交消息规范（Conventional Commits，中文）                                                                       | `.commitlintrc.js`（含 `ignores` 放行历史遗留裸「更新日志」）                                                                                      | lint.yaml「Check Commit Messages」，`commitlint --from origin/main --to HEAD`                           | 硬性必过                                                                                 |
+| commitlint                     | 提交消息规范（Conventional Commits，中文）                                                                       | `.commitlintrc.js`（含 `ignores` 放行历史遗留裸「更新日志」）                                                                                      | lint.yaml「Check Commit Messages」，`commitlint 从 PR 基线或推送前提交检查到 HEAD`                           | 硬性必过                                                                                 |
 | husky + lint-staged + prettier | 本地 git 钩子：commit-msg 调 commitlint、pre-commit 对 js/ts/jsx/tsx/vue/md 跑 prettier + help-doc-sync 映射校验 | `.husky/`、`package.json` 的 `lint-staged` 段                                                                                                      | 仅本地生效（CI 不跑 prettier，`npm ci --ignore-scripts` 是为了跑 commitlint）                           | 硬性（本地）                                                                             |
 | spotless + ktlint              | Kotlin 格式检查（尾随逗号、导入、换行等）                                                                        | 根 `build.gradle` 的 `spotless` 块（`ratchetFrom origin/main`；`editorConfigOverride` 关闭的多项冲突规则清单见 build-commands.md Kotlin 格式一节） | lint.yaml「Kotlin Format Check」，`./gradlew spotlessCheck`                                             | **可选**（`continue-on-error`，只警示不阻塞；本地可 `./gradlew spotlessApply` 自动修复） |
-| Android Lint                   | 静态分析（可用性 / 性能 / API 兼容等）                                                                           | 模块 `build.gradle`（`lint` 选项）                                                                                                                 | lint.yaml「Android Lint」，`:app:lintAppMaxDebug`                                                       | 硬性必过                                                                                 |
+| Android Lint                   | 静态分析（可用性 / 性能 / API 兼容等）                                                                           | 模块 `build.gradle`（`lint` 选项）                                                                                                                 | lint.yaml「AppMax JVM Unit Tests and Android Lint」，`:app:lintAppMaxDebug`                                                       | 硬性必过                                                                                 |
 | help-doc-sync                  | 校验 `docs/help-doc-sync/map.json` 映射的有效性                                                                  | `docs/help-doc-sync/`（机制说明见该目录 `pre-commit-hook自动运行机制.md`）                                                                         | lint.yaml「Help Doc Map Verify」，`node scripts/help-doc-sync.mjs --verify`；同时为本地 pre-commit 钩子 | 硬性必过                                                                                 |
-| JVM 单元测试                   | 纯函数与 ViewModel 单测                                                                                          | app 模块 `src/test/java/`                                                                                                                          | unit-test.yaml（Gradle test 任务）                                                                      | 硬性必过                                                                                 |
+| JVM 单元测试 | 纯函数与 ViewModel 单测 | `app/src/test/java/` | lint.yaml「AppMax JVM Unit Tests and Android Lint」，任务为 `:app:testAppMaxDebugUnitTest` | 硬性必过 |
 
 配套说明：
 
 - CI 中 commitlint 与 help-doc-sync 依赖 Node 环境：lint.yaml 先 `npm ci --ignore-scripts` 安装（`package-lock.json` 已入库，勿忽略）。
-- Gradle 相关 job 通过 `actions/cache` 缓存 `~/.gradle`，加速重复构建。
+- Gradle 用户目录由 `gradle/actions/setup-gradle` 管理。质量检查允许各开发分支的 push 保存缓存，PR 只读。
+- 合并单测工作流后，已有规则集若要求旧 `unit-test` 检查，应改为要求 `lint.yaml` 的 `check`。PR 打包产物与质量检查结果都可从目标提交对应的 Actions 查看。
 - workflow 中用到 JDK 17（temurin），JDK、Gradle 版本以 `.github/workflows/` 与 `gradle/wrapper` 为准。
 
 ## 使用注意
 
 - workflow 文件以推送分支为准，本地改动后推到对应分支才会触发。
-- GitHub Actions 的 `schedule` 只读取默认分支上的 workflow。本仓库默认分支为 `main`；`upstream-check.yml` 仅存在于 `my-changes` 时只能手动选择该分支运行，定时检查需先由维护者将 workflow 文件纳入默认分支或调整仓库默认分支。
 - 涉及签名密钥的关键文件在 workflows 目录内，发布相关改动要核对 `release.yml` 与密钥引用。
 - 新加 workflow 后在本表登记，保持索引与实际文件一致（与 project-rules 维护约定一致）。

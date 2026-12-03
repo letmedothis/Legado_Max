@@ -5,12 +5,13 @@ on:
     branches-ignore:
       - main
   pull_request:
-    branches-ignore:
+    branches:
       - main
+  workflow_call:
 
 # 确保在同一个分支上连续 push 时，取消之前的旧任务，节省资源
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: android-checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,19 +30,10 @@ jobs:
           distribution: 'temurin'
           java-version: 17
 
-      - name: Cache Gradle Dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            app/build/caches
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Setup Node (commitlint)
         uses: actions/setup-node@v5
@@ -54,17 +46,27 @@ jobs:
       - name: Check Commit Messages
         # 校验本次提交是否符合 Conventional Commits（本地 commit-msg 钩子的 CI 兜底）
         run: |
-          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+          if [[ -n "$PR_BASE_SHA" ]]; then
+            npx --no -- commitlint --from "$PR_BASE_SHA" --to HEAD
+          elif [[ -n "$PUSH_BEFORE_SHA" ]] && git cat-file -e "$PUSH_BEFORE_SHA^{commit}" 2>/dev/null; then
+            npx --no -- commitlint --from "$PUSH_BEFORE_SHA" --to HEAD
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            npx --no -- commitlint --from HEAD^ --to HEAD
+          elif git rev-parse --verify origin/main >/dev/null 2>&1; then
             npx --no -- commitlint --from origin/main --to HEAD
           else
             echo "origin/main 不存在，跳过 commitlint 校验"
           fi
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
 
-      - name: Run Compile Check
+      - name: Help Doc Map Verify
         run: |
-          chmod +x gradlew
-          # 只执行编译源码任务，不打包，最快速度验证 Kotlin 语法和依赖情况
-          ./gradlew compileDebugSources --parallel --daemon --warning-mode all
+          node scripts/help-doc-sync.mjs --verify
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
 
       - name: Kotlin Format Check (spotless/ktlint)
         # 可选检查：格式问题不阻塞 CI，仅警示；本地修正 ./gradlew spotlessApply
@@ -72,12 +74,18 @@ jobs:
         run: |
           ./gradlew spotlessCheck --parallel --daemon --warning-mode all
 
-      - name: Android Lint
-        # 主线 flavor 单变体，避免全矩阵 lint 拖慢 CI
+      - name: AppMax JVM Unit Tests and Android Lint
+        id: android-checks
+        # 两个任务共用编译产物，--continue 保留失败结果并尽量完成其余独立检查。
         run: |
-          ./gradlew :app:lintAppMaxDebug --daemon --warning-mode all
+          ./gradlew :app:testAppMaxDebugUnitTest :app:lintAppMaxDebug --continue --parallel --daemon --warning-mode all
 
-      - name: Help Doc Map Verify
-        # 校验 docs/help-doc-sync/map.json 的映射仍有效（本地 pre-commit 的 CI 兜底）
-        run: |
-          node scripts/help-doc-sync.mjs --verify
+      - name: Upload Test Reports
+        if: ${{ !cancelled() && (steps.android-checks.outcome == 'success' || steps.android-checks.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/testAppMaxDebugUnitTest
+            app/build/test-results/testAppMaxDebugUnitTest
+          retention-days: 7

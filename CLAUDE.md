@@ -10,20 +10,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 CLAUDE.md 是项目级稳定契约，不是状态记录。只收录：固定规则、项目定位与架构、代码约定、构建/发布/验收规则。禁止写入：当前进度、临时风险、逐次日志、待办清单、个人备注——这些状态分别归 issue 追踪、CHANGELOG 与 git 历史；需要过程性说明时写到 `docs/` 对应目录，不要追加到这里。
 
-## Build Commands
+## 本地开发与 GitHub Actions
 
-Gradle wrapper（Windows 下 `gradlew.bat`），JDK 17。常用命令（完整矩阵与解释见 [docs/project-rules/build-commands.md](docs/project-rules/build-commands.md)）：
+本地负责生成、编辑和审查源码。代码开发完成后，通过 GitHub Actions 进行调试验证、测试、lint、编译、打包和发版。源码和 diff 的静态检查可在本地进行。Gradle、前端服务器、模拟器、真机及 adb 等本地运行式验证不属于本仓库的开发流程。[构建命令参考](docs/project-rules/build-commands.md) 用于识别 CI 任务和解读日志。
 
-```bash
-./gradlew assembleDebug            # Debug 构建（默认 flavor：appMax）
-./gradlew installAppMaxDebug       # 安装到设备
-./gradlew test                     # 单元测试
-./gradlew lint                     # Android Lint，本地最后门禁（验证顺序：单测 → lint）
-./gradlew app:downloadCronet       # 首次构建前必须跑，下载 Cronet 原生库
-./gradlew assembleDebug --warning-mode all   # 查看 DSL 语法警告
-```
+本项目以 `main` 独立维护。功能分支从 `main` 派生，通过 PR 合入。上游项目仅作来源致谢，仓库的 Git 和 Actions 流程围绕本项目的分支、检查与产物运行。
 
-Web 前端（`modules/web/`，嵌入 HTTP 服务的前端，Vue 3 + Vite）构建命令见同一文档的 Web 前端小节，需 Node >= 20、pnpm >= 9。
+1. **开发完成**：在本地完成实现、必要的测试代码和文档，审查 diff，确认对应的 workflow 与触发分支。
+2. **调试验证**：通过已有且已授权的流程让目标提交进入 Actions。检查运行对应的提交 SHA，按失败的 job、step 和日志定位问题，在本地修复，再用 Actions 复验。报告各项实际状态和运行链接，缺少对应运行或 CI 用例时标为待验证。
+3. **打包发版**：通过现有 workflow 生成并检查 APK，按目标分支和触发条件走开发版或正式发布流程。触发带发布副作用的 workflow 前确认发布授权。Git 操作执行本文件与 [AGENTS.md](AGENTS.md) 的安全约定。
 
 ## Architecture
 
@@ -39,20 +34,22 @@ MVVM pattern with AndroidViewModel + ViewBinding + Coroutines.
 
 - **Coroutine helper**: `BaseViewModel.execute()` wraps `Coroutine.async()`. Use this instead of raw `viewModelScope.launch`.
 - **Event bus**: `LiveEventBus` for cross-component events. Subscribe via `observeEvent<T>(key) { ... }` in `observeLiveBus()`.
-- **Database**: Room (`AppDatabase` v101), singleton at `appDb`. DAOs in `data/`, entities in `data/entities/`. Uses KSP (not kapt).
+- **Database**: Room singleton at `appDb`. The schema version is declared in [AppDatabase](app/src/main/java/io/legado/app/data/AppDatabase.kt). DAOs are in `data/dao/`, entities in `data/entities/`. Uses KSP (not kapt).
 - **Book source rules**: HtmlUnit core-js (Rhino fork, `:modules:rhino` module) evaluates user-defined rules. Declarative rules are parsed by `model/analyzeRule/`; 单文件 JS 书源（`book_sources.mainJs`）run through `model/jsSource/`.
 - **Singletons in model/**: `ReadBook`, `CacheBook`, `AudioPlay` manage global reading state.
 - **Config packages**: `TopBarConfig` and `BubblePackageManager` store configs as file system directories (JSON + assets like wallpapers/icons), not SharedPreferences. `NavigationBarConfig` uses SharedPreferences. `ApplicationThemeManager` combines all sub-configs into exportable/importable theme packages (zip).
 
 ### Modules
 
-The project has three library modules in `modules/`:
+The `modules/` directory contains two Gradle Android libraries and the embedded Web frontend:
 
-- `modules/book` — fork of epublib (EPUB parsing), package `me.ag2s.epublib`
+- `modules/book` — EPUB and UMD libraries, packages `me.ag2s.epublib` and `me.ag2s.umdlib`
 - `modules/rhino` — wraps HtmlUnit core-js (the HtmlUnit fork of Rhino; engine classes live in `org.htmlunit.corejs.javascript`), module package `com.script`. Evaluates user-defined book source rules at runtime. Release builds must keep `org.htmlunit.corejs.javascript.**` (see `modules/rhino/consumer-rules.pro`); update that rule whenever the engine artifact/package changes, otherwise R8 minification breaks every script at runtime while debug builds keep working.
 - `modules/web` — Vue 3 frontend for the embedded HTTP/WebSocket server (see above)
 
 ### Source Layout
+
+定位改动入口、跨模块调用与验证路径时，按目标读取模块指南：[Android 应用](app/AGENTS.md)、[EPUB / UMD](modules/book/AGENTS.md)、[Rhino / JS 引擎](modules/rhino/AGENTS.md)、[内置 Web 前端](modules/web/AGENTS.md)。
 
 `app/src/main/java/io/legado/app/`:
 
@@ -97,8 +94,8 @@ Compose 规范拆分为 8 个文件，位于 `docs/project-rules/compose/`（目
 ## 核心规则
 
 1. **设计先于编码** — 收到功能需求时，先检查可用的 Skill 并加载匹配项做需求分析（详见「Skill 的使用」）
-2. **测试先于实现** — 写代码前先写测试（TDD）；按开发环境灵活执行，环境不允许就地跑测试时不强求（见 Testing Strategy）
-3. **验证先于完成** — 声称完成前必须运行验证命令
+2. **测试先于实现** — 写代码前先写测试（TDD），测试通过 GitHub Actions 执行（见 Testing Strategy）。
+3. **验证先于完成** — 从目标提交的 GitHub Actions 结果确认验证状态，逐项报告未覆盖或尚未运行的检查。
 4. **发现无关 bug/优化 → follow-up 报告**：任务过程中发现的 bug 或优化点，如果与当前 change 无关，不在本次修，而是作为 follow-up 报告单独提出。
 5. **任务有歧义时选最直接的理解**：不要把其他可能的理解也一起做了，只实现最直接的那个理解。
 6. **测试文件只在需要时提交**：任务没有明确要求、仓库惯例也不需要时，不提交测试文件。需要提交时，规模参照旁边已有的测试文件。
@@ -150,7 +147,7 @@ Compose 规范拆分为 8 个文件，位于 `docs/project-rules/compose/`（目
 
 ## CI/CD
 
-GitHub Actions 全部位于 `.github/workflows/`，各 workflow 的职责与触发条件见 [docs/project-rules/ci-cd.md](docs/project-rules/ci-cd.md)（test.yml 构建并发布、web.yml 构建 Vue 前端、cronet.yml 更新 Cronet、lint.yaml 跑 lint 等）。CI 中 lint 通过视为"完成"的一部分。
+PR 以 `main` 为目标，由 Actions 检查并生成调试及测试 APK。`main` 的自动构建与发布通过 `test.yml` 统一进行，先通过质量检查，再打包同一提交构建的 Web 产物。手动发版和各工作流入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
 
 ## Conventions
 

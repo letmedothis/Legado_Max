@@ -1,13 +1,9 @@
-name: Build Debug APK
+name: Build PR and Debug APKs
 
 on:
-  # main 只同步上游；自定义开发分支推送后自动构建并发布开发版 Release。
-  push:
-    branches:
-      - my-changes
   pull_request:
     branches:
-      - my-changes
+      - main
   workflow_dispatch:
 
 permissions:
@@ -18,90 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.metadata.outputs.version }}
-      release_tag: ${{ steps.metadata.outputs.release_tag }}
-      update_log: ${{ steps.metadata.outputs.update_log }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Prepare release metadata
-        id: metadata
-        shell: bash
-        env:
-          EVENT_BEFORE: ${{ github.event.before }}
-          EVENT_SHA: ${{ github.sha }}
-        run: |
-          VERSION="$(date -d '8 hour' -u +3.%y.%m%d%H)"
-          SHORT_SHA="${EVENT_SHA:0:7}"
-          BASE_SHA="$EVENT_BEFORE"
-          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            BASE_SHA="$(git rev-parse HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"
-          fi
-
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=beta-${VERSION}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-          LOG_DELIMITER="UPDATE_LOG_${EVENT_SHA}"
-          NOTES_FILE="$(mktemp)"
-          COMMITS="$(git rev-list --reverse --no-merges "${BASE_SHA}..${EVENT_SHA}")"
-          {
-            for CATEGORY in "功能更新" "问题修复" "重构与优化" "文档" "测试" "构建与发布" "其他"; do
-              CATEGORY_HAS_COMMITS=false
-              while IFS= read -r COMMIT; do
-                [[ -z "$COMMIT" ]] && continue
-                SUBJECT="$(git log -1 --format=%s "$COMMIT")"
-                case "$SUBJECT" in
-                  feat*|新增*|添加*) COMMIT_CATEGORY="功能更新" ;;
-                  fix*|修复*|bug*) COMMIT_CATEGORY="问题修复" ;;
-                  refactor*|优化*|重构*) COMMIT_CATEGORY="重构与优化" ;;
-                  docs*|文档*) COMMIT_CATEGORY="文档" ;;
-                  test*|测试*) COMMIT_CATEGORY="测试" ;;
-                  ci*|构建*|发布*) COMMIT_CATEGORY="构建与发布" ;;
-                  *) COMMIT_CATEGORY="其他" ;;
-                esac
-                [[ "$COMMIT_CATEGORY" == "$CATEGORY" ]] || continue
-
-                if [[ "$CATEGORY_HAS_COMMITS" == false ]]; then
-                  echo "### ${CATEGORY}"
-                  CATEGORY_HAS_COMMITS=true
-                fi
-                echo "- **${SUBJECT}** (\`${COMMIT:0:7}\`)"
-                BODY="$(git log -1 --format=%b "$COMMIT")"
-                if [[ -n "$BODY" ]]; then
-                  printf '%s\n' "$BODY" | sed 's/^/  /'
-                fi
-                echo "  变更文件："
-                git diff-tree --no-commit-id --name-status -r "$COMMIT" | sed 's/^/  - /'
-              done <<< "$COMMITS"
-            done
-            if [[ -z "$COMMITS" ]]; then
-              echo "- 本次没有可列出的提交。"
-            fi
-          } > "$NOTES_FILE"
-
-          {
-            echo "update_log<<${LOG_DELIMITER}"
-            # Large upstream merges can exceed Linux's size limit for RELEASE_UPDATE_LOG.
-            if (( $(wc -c < "$NOTES_FILE") > 96 * 1024 )); then
-              printf '本次同步包含 %s 个提交。\n\n' "$(git rev-list --count --no-merges "${BASE_SHA}..${EVENT_SHA}")"
-              git log --no-merges -50 --format='- %s (%h)' "${BASE_SHA}..${EVENT_SHA}"
-              printf '\n[查看完整提交记录](%s/%s/compare/%s...%s)\n' \
-                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE_SHA" "$EVENT_SHA"
-            else
-              cat "$NOTES_FILE"
-            fi
-            echo "${LOG_DELIMITER}"
-          } >> "$GITHUB_OUTPUT"
-          rm -f "$NOTES_FILE"
+  web:
+    uses: ./.github/workflows/web.yml
 
   build:
-    needs: prepare
+    needs: web
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -120,13 +37,26 @@ jobs:
             variant: AppMaxDebug
             type: debug
     runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
+
+      - name: Clear bundled Web assets
+        run: rm -rf app/src/main/assets/web/vue
+
+      - name: Download Web assets for this build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-assets
+          path: app/src/main/assets/web/vue
+
+      - name: Verify bundled Web assets
+        run: test -s app/src/main/assets/web/vue/index.html
+
+      - name: Set APK version
+        run: echo "VERSION=$(date -d '8 hour' -u +3.%y.%m%d%H)" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -193,79 +123,3 @@ jobs:
           path: apk/*.apk
           if-no-files-found: error
           retention-days: 7
-
-  publish:
-    needs: [prepare, build]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all APK artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: apk-*
-          path: all_apks
-          merge-multiple: true
-
-      - name: Verify APK assets
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        shell: bash
-        run: |
-          find all_apks -type f -name '*.apk' -print
-          for variant in AppMax AppS AppLegacy; do
-            for abi in arm64-v8a armeabi-v7a universal; do
-              test -s "all_apks/legado_${variant}_${RELEASE_VERSION}_${abi}.apk"
-            done
-          done
-          test -s "all_apks/legado_AppMaxDebug_${RELEASE_VERSION}_universal.apk"
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_UPDATE_LOG: ${{ needs.prepare.outputs.update_log }}
-        shell: bash
-        run: |
-          {
-            printf '%s\n' '## 版本说明' ''
-            printf '%s\n' '这是 my-changes 开发分支的自动构建版本，包含测试版、兼容版、共存版和调试版。' ''
-            printf '%s\n' "- 版本号：${RELEASE_VERSION}" "- 提交：${GITHUB_SHA}" "- 分支：${GITHUB_REF_NAME}" ''
-            printf '%s\n' '## 版本类型' ''
-            printf '%s\n' '| 类型 | Gradle 变体 | 用途 |' '|------|-------------|------|' '| 测试版 | appMaxRelease | Max 主开发版本 |' '| 共存版 | appSRelease | 与其他版本共存 |' '| 兼容版 | appLegacyRelease | 兼容原版包名 |' '| 调试版 | appMaxDebug | 无混淆，便于调试和收集日志 |' ''
-            printf '%s\n' '## 架构说明' ''
-            printf '%s\n' 'Release 版本包含 arm64-v8a、armeabi-v7a 和 universal 三种 APK；调试版按项目默认配置生成 universal 通用包。若不确定设备架构，请选择 universal。' ''
-            printf '%s\n' '## 更新内容（本次推送的全部提交）' ''
-            printf '%s\n' "$RELEASE_UPDATE_LOG" ''
-            printf '%s\n' '## Assets' '' 'APK 文件名中的版本类型和 ABI 标识对应上面的说明。'
-          } > release-notes.md
-          gh release edit "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "阅读Max开发版 ${RELEASE_VERSION}" \
-            --notes-file release-notes.md \
-            --prerelease \
-            --latest=false 2>/dev/null || gh release create "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "阅读Max开发版 ${RELEASE_VERSION}" \
-            --notes-file release-notes.md \
-            --prerelease \
-            --latest=false
-          for apk in all_apks/*.apk; do
-            uploaded=false
-            for attempt in 1 2 3 4 5; do
-              echo "上传 $(basename "$apk")（第 ${attempt}/5 次）"
-              if gh release upload "$RELEASE_TAG" "$apk" \
-                --repo "$GITHUB_REPOSITORY" \
-                --clobber; then
-                uploaded=true
-                break
-              fi
-              sleep 8
-            done
-            if [[ "$uploaded" != true ]]; then
-              echo "上传失败：$(basename "$apk")"
-              exit 1
-            fi
-          done

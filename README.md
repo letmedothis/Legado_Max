@@ -17,9 +17,9 @@
 
 ## ⚠️ 重要声明
 
-**关于本分支的说明**
+**关于本项目的说明**
 
-1. **开发背景**：本分支由开发者在 AI 编程工具的辅助下完成。
+1. **开发背景**：本项目由开发者在 AI 编程工具的辅助下维护，`main` 是独立维护的主分支。
 
 2. **开发者资质**：开发者非计算机专业背景，未系统学习过 Kotlin、Java 等编程语言及计算机组成原理等基础学科。
 
@@ -32,7 +32,6 @@
 
 ## 版本说明
 
-- 本项目基于 [lyc版](https://gitee.com/lyc486/legado) 持续开发，在此基础上有更多实用和强大功能
 - **appLegacy版**：包名 `io.legado.app`，与原版相同，可覆盖更新
 - **appMax版**：包名 `io.legado.app.yuedu`，共存包名，不会覆盖原版
 - **appS版**：包名 `io.legado.app.yuedu.a`，另一个共存包名
@@ -141,7 +140,7 @@ https://gedoor.github.io/Disclaimer
 ##### 阅读3.0
 
 - [书源规则](https://mgz0227.github.io/The-tutorial-of-Legado/)
-- [更新日志](/app/src/main/assets/updateLog.md)
+- [更新日志](app/src/main/assets/web/help/md/updateLog.md)
 - [帮助文档](/app/src/main/assets/web/help/md/appHelp.md)
 - [web端书架](https://github.com/gedoor/legado_web_bookshelf)
 - [web端源编辑](https://github.com/gedoor/legado_web_source_editor)
@@ -151,6 +150,8 @@ https://gedoor.github.io/Disclaimer
 </a>
 
 # Grateful-感谢 [![](https://img.shields.io/badge/-Grateful-F5F5F5.svg)](#Grateful-感谢-)
+
+感谢 [Suml-1/Legado_Max](https://github.com/Suml-1/Legado_Max)、[阅读 Sigma（lyc 版）](https://gitee.com/lyc486/legado) 与 [Legado 阅读原版](https://github.com/gedoor/legado) 的开发者和贡献者。阅读 Max 在这些开源项目的工作基础上独立维护。
 
 > - org.jsoup:jsoup
 > - cn.wanghaomiao:JsoupXpath
