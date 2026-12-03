@@ -7,7 +7,7 @@
 1. 完整阅读 [CLAUDE.md](./CLAUDE.md)，遵守其中的“核心规则”“Skill 的使用”和“AI 探索项目的方式”。
 2. 阅读 [docs/project-rules/README.md](./docs/project-rules/README.md)，再按改动领域读取其中标明的必读规范。
 3. 以源码为事实来源；文档与实现冲突时，以源码为准并同步修正文档或标注其已过时。
-4. 先确认当前分支和工作区状态，保留用户已有改动。独立维护以 `main` 为基线，功能分支从 `main` 派生并通过 PR 合入。
+4. 先确认当前分支和工作区状态，保留用户已有改动。本仓库默认在 `main` 上开发和提交。用户授权推送后，以快进方式将本地 `main` 推送到 `origin/main`，由 GitHub Actions 检查该提交。用户要求使用分支或 PR 时按其要求操作。
 
 ## 本地开发与 GitHub Actions
 
@@ -27,14 +27,14 @@
 
 AI 不得自动执行以下操作：
 
-- `git push`（包括 force push 和直接推送 `main`/`master`）
+- 未经用户授权的 `git push`、强制推送和删除远端主分支
 - `git rebase`
 - `git reset --hard`
 - `git clean -fd`（以及其他 `git clean` 变体）
 - `git commit --amend`
 - 会覆盖未提交修改的 `git checkout -- <file>` 或 `git restore <file>`
 
-确需执行上述操作时，必须先说明目标、影响与风险，并取得用户明确授权。不得用 `stash`、重置或清理工作区来绕过同步前检查。
+明确授权后可直接推送 `main`。推送前核对目标远端和分支，遇到远端分叉时停止并说明状态。其他危险操作必须先说明目标、影响与风险并取得单独授权。不得用 `stash`、重置或清理工作区来绕过同步前检查。
 
 本仓库以自身的 `main` 独立维护，停用上游跟踪、定期拉取和分支同步。合并本仓库分支时逐文件理解冲突，并检查无文本冲突的语义回归。
 

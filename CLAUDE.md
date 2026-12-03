@@ -14,7 +14,7 @@ CLAUDE.md 是项目级稳定契约，不是状态记录。只收录：固定规�
 
 本地负责生成、编辑和审查源码。代码开发完成后，通过 GitHub Actions 进行调试验证、测试、lint、编译、打包和发版。源码和 diff 的静态检查可在本地进行。Gradle、前端服务器、模拟器、真机及 adb 等本地运行式验证不属于本仓库的开发流程。[构建命令参考](docs/project-rules/build-commands.md) 用于识别 CI 任务和解读日志。
 
-本项目以 `main` 独立维护。功能分支从 `main` 派生，通过 PR 合入。上游项目仅作来源致谢，仓库的 Git 和 Actions 流程围绕本项目的分支、检查与产物运行。
+本项目默认在 `main` 上独立开发和提交。用户授权推送后，直接快进推送到 `origin/main`，由 Actions 检查目标提交。分支和 PR 可按用户要求使用。上游项目仅作来源致谢。
 
 1. **开发完成**：在本地完成实现、必要的测试代码和文档，审查 diff，确认对应的 workflow 与触发分支。
 2. **调试验证**：通过已有且已授权的流程让目标提交进入 Actions。检查运行对应的提交 SHA，按失败的 job、step 和日志定位问题，在本地修复，再用 Actions 复验。报告各项实际状态和运行链接，缺少对应运行或 CI 用例时标为待验证。
@@ -147,7 +147,7 @@ Compose 规范拆分为 8 个文件，位于 `docs/project-rules/compose/`（目
 
 ## CI/CD
 
-PR 以 `main` 为目标，由 Actions 检查并生成调试及测试 APK。`main` 的自动构建与发布通过 `test.yml` 统一进行，先通过质量检查，再打包同一提交构建的 Web 产物。手动发版和各工作流入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
+`main` 推送后，`test.yml` 运行质量检查、Web 构建和 APK 打包。产物在 Actions 中下载。GitHub Releases 由用户授权的同一工作流手动触发。各工作流入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
 
 ## Conventions
 
@@ -169,11 +169,11 @@ Conventional Commits 中文适配，husky + commitlint 自动校验不合规提�
 
 以下命令属于**不可逆或影响共享历史**的操作，AI **一律不得自动执行**；确需执行时必须先说明原因、取得用户明确授权后才可继续：
 
-- **push 相关**：`git push`、`git push --force` / `-f` / `--force-with-lease`；禁止直接推送 `main` / `master`。
+- **push 相关**：未经授权的推送、强制推送和删除远端主分支。经授权可快进推送 `origin/main`，推送前确认目标和远端状态。
 - **历史改写**：`git reset --hard`、`git rebase`、`git commit --amend`。
 - **工作区破坏**：`git clean -fd`、`git checkout -- <file>`、`git restore <file>` 等会覆盖未提交改动的操作。
 
-硬拦截由 `.husky/pre-push` 兜底（拦 `main` / `master` 与 non-fast-forward）。`reset --hard` / `clean` / `checkout` / `restore` **没有任何 git hook 可以拦截**，只能依赖本约定。
+`.husky/pre-push` 拦截 non-fast-forward 更新、删除 `main` 和改动远端 `master`。`reset --hard` / `clean` / `checkout` / `restore` 依赖本约定。
 
 ## Skill 的使用
 

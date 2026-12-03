@@ -50,9 +50,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ github.event.before }}
           RELEASE_TYPE: ${{ inputs.release_type }}
-          CHANGELOG: app/src/main/assets/web/help/md/updateLog.md
         run: |
           created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
           version="3.$(TZ=Asia/Shanghai date --date="$created_at" '+%y.%m%d%H%M').$GITHUB_RUN_NUMBER"
@@ -63,15 +61,6 @@ jobs:
           prerelease=true
           if [[ "$RELEASE_TYPE" == release ]]; then
             prerelease=false
-          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-              base="$BEFORE_SHA"
-            else
-              base="$(git rev-parse HEAD^)"
-            fi
-            if git diff --name-only "$base" HEAD -- "$CHANGELOG" | grep -Fxq "$CHANGELOG"; then
-              prerelease=false
-            fi
           fi
 
           tag="$version"
@@ -207,6 +196,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:

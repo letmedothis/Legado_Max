@@ -68,7 +68,7 @@ class ThemeManageViewModelTest {
 
 ### 16.4 CI 接入
 
-- JVM 单测（`:app:testAppMaxDebugUnitTest`）由 [质量检查工作流](../../.github/workflows/lint.yaml) 执行，覆盖功能分支 push、目标为 `main` 的 PR 以及主分支发布流程。单测失败必须保持为阻塞结果。
+- JVM 单测（`:app:testAppMaxDebugUnitTest`）由 [质量检查工作流](../../.github/workflows/lint.yaml) 执行，覆盖 `main` 推送和手动发布，也覆盖功能分支推送和目标为 `main` 的 PR。单测失败必须保持为阻塞结果。
 - 覆盖率数字**禁止**当验收指标（数字是虚荣指标）；真实约束落在 Checklist：新增 ViewModel / 修改状态机的 PR 没有对应测试，直接打回。
 - androidTest 留在 release 验证阶段，不进 PR CI。
 
