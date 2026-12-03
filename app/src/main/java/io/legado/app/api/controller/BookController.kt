@@ -247,6 +247,7 @@ object BookController {
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
             // web 端传来的是搜索/阅读用的轻量 Book，清缓存要按库里的记录拿缓存目录名
             val shelfBook = appDb.bookDao.getBook(book.bookUrl) ?: book
+            ReadBook.clearIfReading(shelfBook.bookUrl)
             shelfBook.delete()
             // 移出书架要连缓存一起清，否则清单会让这份缓存一直留在磁盘上
             BookHelp.clearCache(shelfBook)

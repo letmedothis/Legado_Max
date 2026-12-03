@@ -101,3 +101,54 @@ jobs:
             app/build/intermediates/lint_intermediate_text_report/appMaxDebug/lintReportAppMaxDebug/lint-results-appMaxDebug.txt
           retention-days: 7
           overwrite: true
+
+      # Web 服务行为改动无法靠编译/单测验证（见 docs/project-rules/e2e-testing-rules.md §2），
+      # CI 无真机，不能假装跑过。这里只做"变更检测 + 门禁报告"，把必须人工做的三层验证
+      # 显式写入 Actions Summary，避免改动悄悄合入却无人声明验证状态。
+      - name: Web service E2E gate (report only)
+        id: web-e2e-gate
+        run: |
+          base="$PR_BASE_SHA"
+          if [[ -z "$base" ]] && [[ -n "$PUSH_BEFORE_SHA" ]] && git cat-file -e "$PUSH_BEFORE_SHA^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE_SHA"
+          fi
+          if [[ -z "$base" ]]; then
+            echo "### Web 服务 E2E 门禁：跳过" >> "$GITHUB_STEP_SUMMARY"
+            echo "无法确定对比基线，未做变更检测。" >> "$GITHUB_STEP_SUMMARY"
+            echo "triggered=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "$base" HEAD -- \
+            app/src/main/java/io/legado/app/web/ \
+            app/src/main/java/io/legado/app/api/ \
+            app/src/main/assets/web/ \
+            modules/web/src/)
+          if [[ -z "$changed" ]]; then
+            echo "triggered=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "triggered=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ⚠️ Web 服务行为改动：E2E 三层验证待人工完成"
+            echo ""
+            echo "本次改动触及 Web 服务相关路径，编译与单测**不能**替代真实请求验证"
+            echo "（见 \`docs/project-rules/e2e-testing-rules.md\`）。请在声称完成前逐项确认："
+            echo ""
+            echo "| 层 | 验收 | 状态 |"
+            echo "| --- | --- | --- |"
+            echo "| 接口层 | 真实 curl 请求（含失败路径），契约字段与产物有效 | 待验证 |"
+            echo "| 网页层 | 浏览器真实操作，结果与服务端一致 | 待验证 |"
+            echo "| App 端 | Toast/界面/文件落盘可见 | 待验证 |"
+            echo ""
+            echo "操作手册：\`docs/architecture/Web服务端到端测试方法.md\`"
+            echo ""
+            echo "变更文件："
+            echo '```'
+            echo "$changed"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}

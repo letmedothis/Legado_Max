@@ -53,6 +53,7 @@ class VideoPlayer : StandardGSYVideoPlayer {
 
     private var mParser: BaseDanmakuParser? = null // 解析器对象
     private var mDanmakuView: DanmakuView? = null // 弹幕view
+    private var danmakuAdapter: DanmakuAdapter? = null // 图文混排适配器，随弹幕视图一起释放
     private var mDanmakuContext: DanmakuContext? = null
     var mToggleDanmaku: TextView? = null // 弹幕开关
     private var mDanmakuStartSeekPosition: Long = -1
@@ -370,6 +371,8 @@ class VideoPlayer : StandardGSYVideoPlayer {
         releaseDanmaku(this)
     }
     fun releaseDanmaku(gsyVideoPlayer: VideoPlayer) {
+        gsyVideoPlayer.danmakuAdapter?.release()
+        gsyVideoPlayer.danmakuAdapter = null
         gsyVideoPlayer.mDanmakuView?.release()
     }
 
@@ -533,7 +536,8 @@ class VideoPlayer : StandardGSYVideoPlayer {
             val overlappingEnablePair = HashMap<Int?, Boolean?>()
             overlappingEnablePair[BaseDanmaku.TYPE_SCROLL_RL] = true
             overlappingEnablePair[BaseDanmaku.TYPE_FIX_TOP] = true
-            val danmakuAdapter = DanmakuAdapter(mDanmakuView)
+            danmakuAdapter?.release()
+            danmakuAdapter = DanmakuAdapter(mDanmakuView)
             mDanmakuContext = DanmakuContext.create() // 初始化上下文
             mDanmakuContext!!.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, 3f) // 设置弹幕类型
                 .setDuplicateMergingEnabled(false) // 设置是否合并重复弹幕

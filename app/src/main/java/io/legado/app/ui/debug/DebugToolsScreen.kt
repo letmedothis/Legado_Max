@@ -96,7 +96,7 @@ fun DebugToolsScreen(
                 .padding(paddingValues),
             contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + navigationBarBottomInset)
         ) {
-            items(tools) { tool ->
+            items(tools, key = { it.activityClass.name }) { tool ->
                 DebugToolItem(
                     tool = tool,
                     onClick = {

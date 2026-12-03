@@ -10,11 +10,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import io.legado.app.R
-import io.legado.app.constant.AppConst.appInfo
 import io.legado.app.constant.AppLog
 import io.legado.app.help.CrashHandler
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.help.update.AppChannelInfo
 import io.legado.app.help.update.AppUpdate
 import io.legado.app.ui.widget.dialog.TextDialog
 import io.legado.app.ui.widget.dialog.WaitDialog
@@ -46,7 +46,7 @@ class AboutFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.about)
         findPreference<Preference>("update_log")?.summary =
-            "${getString(R.string.version)} ${appInfo.versionName}"
+            "${getString(R.string.version)} ${AppChannelInfo.displayVersion}"
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -60,7 +60,8 @@ class AboutFragment : PreferenceFragmentCompat() {
         when (preference.key) {
             "contributors" -> openUrl(R.string.contributors_url)
             "update_log" -> {
-                val mdText = String(requireContext().assets.open("web/help/md/updateLog.md").readBytes())
+                val mdText = String(requireContext().assets.open("web/help/md/updateLog.md").readBytes()) +
+                    AppChannelInfo.betaNotice
                 showDialogFragment(TextDialog(getString(R.string.update_log), mdText, TextDialog.Mode.MD, "updateLog"))
             }
             "check_update" -> checkUpdate()

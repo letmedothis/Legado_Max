@@ -174,6 +174,28 @@ jobs:
           path: apk/*.apk
           if-no-files-found: error
 
+      - name: Verify JS bridge keep rules in release mapping
+        if: matrix.build_type == 'release'
+        run: |
+          # R8 曾多次把 JS 沙箱类、任务 cookie 门面、Rhino 核心类混淆/裁剪，
+          # 导致 release 包脚本全崩而 debug 正常。这里用 mapping.txt 做无真机门禁：
+          # 被 -keep 的类在 mapping 中仍有原始全限定名且未映射到别名。
+          mapping=$(find app/build/outputs/mapping -name mapping.txt -print -quit)
+          test -n "$mapping" || { echo "::error::release mapping.txt not found"; exit 1; }
+          for cls in \
+            org.htmlunit.corejs.javascript.Scriptable \
+            io.legado.app.model.jsSource.JsSourceSandbox \
+            io.legado.app.help.http.TaskCookieStore; do
+            # mapping 行格式 "original -> obfuscated:"，被 keep 的类左右同名且保留包名。
+            # 用 awk 精确比对左右两侧的限定名，避免子串误命中。
+            if ! awk -v want="$cls" '$1 == want && $2 == "->" && $3 == want":" { found=1; exit } END { exit !found }' "$mapping"; then
+              echo "::error::R8 renamed or stripped required class: $cls"
+              echo "Check app/proguard-rules.pro and modules/rhino/consumer-rules.pro"
+              exit 1
+            fi
+          done
+          echo "JS bridge classes preserved by R8"
+
       - name: Upload mapping files
         if: matrix.build_type == 'release'
         uses: actions/upload-artifact@v7

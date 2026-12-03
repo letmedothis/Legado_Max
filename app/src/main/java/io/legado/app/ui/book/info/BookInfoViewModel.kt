@@ -764,6 +764,7 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
     ) {
         execute {
             bookData.value?.let { book ->
+                ReadBook.clearIfReading(book.bookUrl)
                 book.delete()
                 inBookshelf = false
                 if (clearSearchBooks) {

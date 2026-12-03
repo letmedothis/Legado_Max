@@ -615,7 +615,7 @@ fun HistoryListTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + navigationBarBottomInset),
         ) {
-            items(histories) { historyWithRule ->
+            items(histories, key = { it.id }) { historyWithRule ->
                 HistoryCard(
                     historyWithRule = historyWithRule,
                     onDelete = { onDelete(historyWithRule) },

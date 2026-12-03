@@ -8,10 +8,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookProgress
-import io.legado.app.constant.AppConst
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.readRecord.ReadRecordSource
-import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isImage
@@ -27,6 +24,10 @@ import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.globalExecutor
 import io.legado.app.model.localBook.MarkdownFile
 import io.legado.app.model.localBook.TextFile
+import io.legado.app.model.readbook.DefaultReadingSession
+import io.legado.app.model.readbook.ProgressSync
+import io.legado.app.model.readbook.ReadingSession
+import io.legado.app.model.readbook.WebDavProgressSync
 import io.legado.app.model.webBook.LazyContentCallback
 import io.legado.app.model.webBook.LazyContentManager
 import io.legado.app.model.webBook.WebBook
@@ -71,8 +72,6 @@ object ReadBook : CoroutineScope by MainScope() {
     var simulatedChapterSize = 0
     var durChapterIndex = 0
     var durChapterPos = 0
-    private var readRecordChapterIndex = -1
-    private var readRecordChapterPos = 0
     var isLocalBook = true
     var chapterChanged = false
     var prevTextChapter: TextChapter? = null
@@ -93,7 +92,20 @@ object ReadBook : CoroutineScope by MainScope() {
     private val prevChapterLoadingLock = Mutex()
     private val curChapterLoadingLock = Mutex()
     private val nextChapterLoadingLock = Mutex()
-    var readStartTime: Long = System.currentTimeMillis()
+
+    /**
+     * 阅读会话与进度同步已拆成独立职责，ReadBook 保留门面以便 49 处调用点无需改动。
+     * 生命周期仍由 ReadBook 统一持有：换书/退出时通过 [releaseAndCancel] 收敛。
+     */
+    private val readingSession: ReadingSession = DefaultReadingSession()
+    private val progressSync: ProgressSync = WebDavProgressSync(this)
+
+    /** 阅读起始时间，委托给 [readingSession]；翻页心跳与读时落库也由其负责 */
+    var readStartTime: Long
+        get() = readingSession.readStartTime
+        set(value) {
+            readingSession.readStartTime = value
+        }
 
     /* 跳转进度前进度记录 */
     var lastBookProgress: BookProgress? = null
@@ -116,7 +128,7 @@ object ReadBook : CoroutineScope by MainScope() {
     fun resetData(book: Book) {
         releaseAndCancel()
         // 换书前落库上一本书未入库的阅读会话
-        ReadSessionRecorder.flush()
+        readingSession.flush()
         ReadBook.book = book
         readStartTime = System.currentTimeMillis()
         chapterSize = appDb.bookChapterDao.getChapterCount(book.bookUrl)
@@ -308,15 +320,7 @@ object ReadBook : CoroutineScope by MainScope() {
      * @param successAction 成功回调
      */
     fun uploadProgress(toast: Boolean = false, successAction: (() -> Unit)? = null) {
-        book?.let {
-            launch(IO) {
-                AppWebDav.uploadBookProgress(it, toast) {
-                    successAction?.invoke()
-                }
-                ensureActive()
-                it.update()
-            }
-        }
+        progressSync.uploadProgress(book, toast, successAction)
     }
 
     /**
@@ -328,92 +332,26 @@ object ReadBook : CoroutineScope by MainScope() {
         uploadSuccessAction: (() -> Unit)? = null,
         syncSuccessAction: (() -> Unit)? = null
     ) {
-        if (!AppConfig.syncBookProgress) return
-        val book = book ?: return
-        Coroutine.async {
-            AppWebDav.getBookProgress(book)
-        }.onError {
-            AppLog.put("拉取阅读进度失败", it)
-        }.onSuccess { progress ->
-            if (progress == null || progress.durChapterIndex < book.durChapterIndex ||
-                (progress.durChapterIndex == book.durChapterIndex
-                        && progress.durChapterPos < book.durChapterPos)
-            ) {
-                // 服务器没有进度或者进度比服务器快，上传现有进度
-                Coroutine.async {
-                    AppWebDav.uploadBookProgress(BookProgress(book), uploadSuccessAction)
-                    book.update()
-                }
-            } else if (progress.durChapterIndex > book.durChapterIndex ||
-                progress.durChapterPos > book.durChapterPos
-            ) {
-                // 进度比服务器慢，执行传入动作
-                newProgressAction?.invoke(progress)
-            } else {
-                syncSuccessAction?.invoke()
-            }
-        }
+        progressSync.syncProgress(book, newProgressAction, uploadSuccessAction, syncSuccessAction)
     }
 
     /**
      * 翻页心跳：只延长内存中的打开会话，不逐页写库（避免产生海量碎片会话）。
-     * 会话在暂停/退出/换书/跨度过长时由 [ReadSessionRecorder] 统一落库。
+     * 会话在暂停/退出/换书/跨度过长时由 [readingSession] 统一落库。
      */
     fun upReadTime() {
         val book = book ?: return
-        if (!AppConfig.enableReadRecord) {
-            return
-        }
-        // 朗读服务负责把播放时长记录为 AUDIO，避免页面同步再次写成 TEXT 并打断听书会话。
-        if (BaseReadAloudService.isPlay() && BaseReadAloudService.isActiveBook(book.bookUrl)) {
-            return
-        }
-        val now = System.currentTimeMillis()
-        readStartTime = now
-        val currentChapter = book.durChapterIndex
-        val wordsDelta = if (currentChapter == readRecordChapterIndex) {
-            (durChapterPos - readRecordChapterPos).coerceAtLeast(0).toLong()
-        } else {
-            durChapterPos.coerceAtLeast(0).toLong()
-        }
-        ReadSessionRecorder.onReadTick(
-            deviceId = AppConst.androidId,
-            bookName = book.name,
-            bookAuthor = book.author,
-            chapterTitle = book.durChapterTitle.orEmpty(),
-            source = ReadRecordSource.TEXT.name,
-            wordsDelta = wordsDelta,
-            now = now
-        )
-        readRecordChapterIndex = currentChapter
-        readRecordChapterPos = durChapterPos
+        readingSession.onReadTick(book, durChapterPos)
     }
 
     /** 阅读暂停/退出：落库当前会话 */
     fun flushReadTime() {
-        if (!AppConfig.enableReadRecord) {
-            return
-        }
-        ReadSessionRecorder.flush()
+        readingSession.flush()
     }
 
     fun markReadStart() {
         val book = book ?: return
-        if (!AppConfig.enableReadRecord) {
-            return
-        }
-        val now = System.currentTimeMillis()
-        readStartTime = now
-        readRecordChapterIndex = book.durChapterIndex
-        readRecordChapterPos = durChapterPos
-        ReadSessionRecorder.onReadStart(
-            deviceId = AppConst.androidId,
-            bookName = book.name,
-            bookAuthor = book.author,
-            chapterTitle = book.durChapterTitle.orEmpty(),
-            source = ReadRecordSource.TEXT.name,
-            now = now
-        )
+        readingSession.markReadStart(book, durChapterPos)
     }
 
     fun upMsg(msg: String?) {
@@ -1350,6 +1288,16 @@ object ReadBook : CoroutineScope by MainScope() {
             callBack = null
         }
         releaseAndCancel()
+    }
+
+    /**
+     * 若正在阅读的书被删除，清空当前阅读态。
+     * 由删除书籍的调用方显式调用，替代原先 Book.delete() 逆向依赖 ReadBook 的写法。
+     */
+    fun clearIfReading(deletedBookUrl: String) {
+        if (book?.bookUrl == deletedBookUrl) {
+            book = null
+        }
     }
     //释放资源并取消所有任务
     private fun releaseAndCancel() {

@@ -17,6 +17,10 @@
 | [live-event-bus-rules.md](./live-event-bus-rules.md) | LiveEventBus 全局配置语义（`autoClear(false)` 粘性默认开）、tag 必须走 `EventBus` 常量 + reified 封装、高频事件节流红线、与 Compose `Channel<Event>` 的选型边界                                 | 跨组件通信 / 新增事件 / View↔Compose 事件选型时                                                                        |
 | [e2e-testing-rules.md](./e2e-testing-rules.md)       | 内置 Web 服务改动的强制 E2E 三层验证：触发时机、接口/网页/App 端验收标准、失败路径要求、环境降级策略；操作命令在 architecture 手册                                                              | 改动 `web/`、`api/` 或网页前端（assets / modules/web）的行为后、声称完成前必读                                         |
 | [intent-payload-rules.md](./intent-payload-rules.md) | Intent/Bundle 大载荷 Binder 事务超限红线：超约 3.2 万字符禁止直传、`TransactionTooLargeException` 会 SIGKILL 前台进程（易被误当内存问题）、大文本走 `CodeEditLauncher` 内存中转、去回程都要收口 | 往 `putExtra` 放可能很大的文本/对象（编辑器、整源 JSON、调试响应、SVG/HTML）、排查"打开大内容就黑屏重启"时             |
+| [js-engine-rules.md](./js-engine-rules.md)           | Rhino/HtmlUnit 引擎的 keep 与包名红线、线程模型、超时与取消、JS↔Java 异常边界、白名单            | 改 `modules/rhino`、`model/analyzeRule/`、`model/jsSource/`、新增脚本桥接类或升级引擎时                                    |
+| [network-rules.md](./network-rules.md)               | Cronet/OkHttp 双栈选择只在 `HttpHelper`、超时与重试、响应解析线程、Cookie 隔离、代理缓存          | 改网络请求、书源抓取、代理/自签证书、排查"debug 正常 release 挂"时                                                        |
+| [global-singleton-rules.md](./global-singleton-rules.md) | 全局单例的准入、协程 scope 红线、线程安全、状态释放；Entity 禁止反向依赖单例                   | 改 `ReadBook`/`CacheBook`/`AudioPlay`/`VideoPlay`/`ReadManga` 或新增进程级状态持有者时                                     |
+| [file-io-rules.md](./file-io-rules.md)               | 原子写（`.tmp` + `ATOMIC_MOVE`）、IO 线程、文件句柄释放、备份清单与跨版本兼容                    | 写备份/恢复、主题包、书目录、缓存目录或任何"写完必须完整"的文件时                                                        |
 
 ### 工程配置参考（手册，非红线）
 
@@ -53,10 +57,10 @@
 | 协程 / 异步                                          | ✅ coroutine-rules.md                                                           |
 | Room 数据层                                          | ✅ repository-rules.md                                                          |
 | Compose UI（结构/状态/性能/导航/可访问性/测试/迁移） | ✅ compose/ 共 8 文件                                                           |
-| JS 规则引擎（Rhino，书源规则执行）                   | ❌ 缺：线程模型、超时、JS 与 Java 交互的异常边界                                |
-| 网络层（Cronet / OkHttp 双栈）                       | ❌ 缺：双栈选择策略、超时/重试、响应解析线程                                    |
-| 全局单例（`ReadBook` / `CacheBook` / `AudioPlay`）   | ❌ 缺：线程安全、生命周期、状态持有红线                                         |
-| 文件存储 / IO（书目录、缓存目录）                    | ❌ 缺：原子写、IO 线程、文件句柄释放                                            |
+| JS 规则引擎（Rhino，书源规则执行）                   | ✅ js-engine-rules.md                                                           |
+| 网络层（Cronet / OkHttp 双栈）                       | ✅ network-rules.md                                                             |
+| 全局单例（`ReadBook` / `CacheBook` / `AudioPlay`）   | ✅ global-singleton-rules.md                                                    |
+| 文件存储 / IO（书目录、缓存目录）                    | ✅ file-io-rules.md                                                             |
 | 内嵌服务（NanoHTTPD / WebDAV）                       | ❌ 缺：端口、鉴权、安全边界                                                     |
 | Web 服务验证（E2E 三层）                             | ✅ e2e-testing-rules.md（操作手册：docs/architecture/Web服务端到端测试方法.md） |
 | View / Compose 混用                                  | ⚠️ 部分覆盖（migration-review.md 只讲迁移方向，不讲长期混用边界）               |
@@ -82,10 +86,12 @@
 
 ## 四、维护约定
 
+> P0 四项已补齐（2026-12-03）。剩余缺口：内嵌服务安全、View/Compose 长期混用边界（P1）；后台任务服务、日志与 PII 脱敏（P2）。
+
 1. **改代码改行为，必须同步改对应规范文件**；行为变了规范没变，等于规范是骗人的。
 2. 新增规范文件后**必须登记到本索引**，不允许文件躺在目录里没人知道。
 3. 规则之间出现矛盾时，以本文件 §三速查表为最终裁决；速查表没覆盖的，提交 PR 讨论后先写进速查表再改规则。
 4. 补全优先级（缺项按此顺序补）：
-   - **P0**（线上事故高发区，优先）：JS 引擎、网络层、全局单例、文件存储
+   - **P0**：JS 引擎、网络层、全局单例、文件存储 —— 已补齐（2026-12-03）
    - **P1**：内嵌服务安全、View/Compose 长期混用边界
    - **P2**：后台任务服务、日志与 PII

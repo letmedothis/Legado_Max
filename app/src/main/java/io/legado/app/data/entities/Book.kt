@@ -21,7 +21,6 @@ import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
-import io.legado.app.model.ReadBook
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import kotlinx.parcelize.IgnoredOnParcel
@@ -455,10 +454,13 @@ data class Book(
         }
     }
 
+    /**
+     * 删除书籍记录。
+     *
+     * 阅读态的清理由调用方通过 [io.legado.app.model.ReadBook.clearIfReading] 显式完成，
+     * Entity 不再反向依赖 model 层单例（见 docs/archive/代码耦合度、复杂度、修改难度最高的几个文件.md）。
+     */
     fun delete() {
-        if (ReadBook.book?.bookUrl == bookUrl) {
-            ReadBook.book = null
-        }
         appDb.bookDao.delete(this)
     }
 
