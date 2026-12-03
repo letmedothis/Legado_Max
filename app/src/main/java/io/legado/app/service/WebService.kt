@@ -11,7 +11,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.legado.app.R
 import io.legado.app.base.BaseService
-import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.constant.AppConst
@@ -32,6 +31,7 @@ import io.legado.app.utils.startService
 import io.legado.app.utils.stopService
 import io.legado.app.utils.toastOnUi
 import io.legado.app.web.HttpServer
+import io.legado.app.web.WebPairing
 import io.legado.app.web.WebSocketServer
 import splitties.init.appCtx
 import splitties.systemservices.powerManager
@@ -80,6 +80,9 @@ class WebService : BaseService() {
     }
     private var httpServer: HttpServer? = null
     private var webSocketServer: WebSocketServer? = null
+    private val allowLan = appCtx.getPrefBoolean(PreferKey.webServiceAllowLan, true)
+    @Volatile
+    private var localAddresses = emptySet<String>()
     private var notificationList = mutableListOf(appCtx.getString(R.string.service_starting))
     private val networkChangedListener by lazy {
         NetworkChangedListener(this)
@@ -96,13 +99,13 @@ class WebService : BaseService() {
         upTile(true)
         networkChangedListener.register()
         networkChangedListener.onNetworkChanged = {
-            val addressList = NetworkUtils.getLocalIPAddress()
+            val addresses = updateLocalAddresses()
             notificationList.clear()
-            if (addressList.any()) {
-                notificationList.addAll(addressList.map { address ->
+            if (addresses.isNotEmpty()) {
+                notificationList.addAll(addresses.map { address ->
                     getString(
                         R.string.http_ip,
-                        address.hostAddress,
+                        address,
                         getPort()
                     )
                 })
@@ -157,34 +160,27 @@ class WebService : BaseService() {
             webSocketServer?.stop()
         }
         // 没有本地网络权限时服务只能被本机访问，先申请权限，授权后再启动
-        if (!ensureLocalNetworkPermission()) {
+        if (allowLan && !ensureLocalNetworkPermission()) {
             return
         }
-        val addressList = NetworkUtils.getLocalIPAddress()
-        if (addressList.any()) {
+        val addresses = updateLocalAddresses()
+        if (addresses.isNotEmpty()) {
             val port = getPort()
-            httpServer = HttpServer(port)
-            webSocketServer = WebSocketServer(port + 1)
+            val pairing = WebPairing()
+            val bindAddress = if (allowLan) "0.0.0.0" else "127.0.0.1"
+            httpServer = HttpServer(bindAddress, port, pairing) { localAddresses }
+            webSocketServer = WebSocketServer(bindAddress, port + 1, pairing) { localAddresses }
             try {
                 httpServer?.start()
                 webSocketServer?.start(1000 * 30) // 通信超时设置
                 notificationList.clear()
-                notificationList.addAll(addressList.map { address ->
+                notificationList.addAll(addresses.map { address ->
                     getString(
                         R.string.http_ip,
-                        address.hostAddress,
+                        address,
                         getPort()
                     )
                 })
-                if (AppConfig.webServiceAuthEnabled) {
-                    val token = AppConfig.webServiceToken
-                    val maskedToken = if (token.length > 8) {
-                        "${token.take(4)}****${token.takeLast(4)}"
-                    } else {
-                        "****"
-                    }
-                    notificationList.add("Token: $maskedToken")
-                }
                 hostAddress = notificationList.first()
                 isRun = true
                 postEvent(EventBus.WEB_SERVICE, hostAddress)
@@ -198,6 +194,16 @@ class WebService : BaseService() {
             toastOnUi("web service cant start, no ip address")
             stopSelf()
         }
+    }
+
+    private fun updateLocalAddresses(): Set<String> {
+        val addresses = if (allowLan) {
+            NetworkUtils.getLocalIPAddress().mapNotNull { it.hostAddress }.toSet()
+        } else {
+            setOf("127.0.0.1")
+        }
+        localAddresses = addresses
+        return addresses
     }
 
     /**

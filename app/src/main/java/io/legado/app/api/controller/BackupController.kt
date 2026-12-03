@@ -125,7 +125,7 @@ object BackupController {
             return NanoHTTPD.newFixedLengthResponse(
                 NanoHTTPD.Response.Status.INTERNAL_ERROR,
                 "application/json",
-                GSON.toJson(ReturnData().setErrorMsg("备份失败: ${error.message ?: "未知错误"}")),
+                GSON.toJson(ReturnData().setErrorMsg("备份失败")),
             )
         }
 
@@ -181,8 +181,8 @@ object BackupController {
         return try {
             val overview = cachedBackupOverview ?: generateBackupOverview()
             returnData.setData(overview)
-        } catch (e: Exception) {
-            returnData.setErrorMsg("获取备份预览失败: ${e.message}")
+        } catch (_: Exception) {
+            returnData.setErrorMsg("获取备份预览失败")
         }
     }
 
@@ -257,6 +257,7 @@ object BackupController {
                 val edit = sp.edit()
                 appCtx.defaultSharedPreferences.all.forEach { (key, value) ->
                     when (key) {
+                        PreferKey.webServiceToken -> Unit
                         PreferKey.webDavPassword -> {
                             edit.putString(
                                 key,

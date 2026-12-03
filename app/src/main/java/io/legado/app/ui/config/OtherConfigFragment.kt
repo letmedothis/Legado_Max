@@ -45,6 +45,7 @@ import io.legado.app.utils.LogUtils
 import io.legado.app.utils.applyTint
 import io.legado.app.utils.applyTopBarTint
 import io.legado.app.utils.getPrefBoolean
+import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isJsonObject
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.putPrefBoolean
@@ -199,7 +200,7 @@ class OtherConfigFragment : PreferenceFragment(),
                 restartWebServiceIfRunning()
             }
 
-            PreferKey.webServiceAuthEnabled -> restartWebServiceIfRunning()
+            PreferKey.webServiceAuthEnabled, PreferKey.webServiceAllowLan -> restartWebServiceIfRunning()
 
             PreferKey.webServiceToken -> {
                 upWebServiceTokenSummary()
@@ -459,11 +460,12 @@ class OtherConfigFragment : PreferenceFragment(),
             customView { alertBinding.root }
             okButton {
                 val token = alertBinding.editView.text?.toString()
-                if (token.isNullOrBlank()) {
-                    removePref(PreferKey.webServiceToken)
-                } else {
-                    AppConfig.webServiceToken = token
-                }
+                AppConfig.webServiceToken = token?.trim()?.takeIf { it.isNotBlank() }
+                    ?: AppConfig.newWebServiceToken()
+                upWebServiceTokenSummary()
+            }
+            neutralButton(R.string.web_service_regenerate_token) {
+                AppConfig.webServiceToken = AppConfig.newWebServiceToken()
                 upWebServiceTokenSummary()
             }
             cancelButton()
@@ -472,11 +474,11 @@ class OtherConfigFragment : PreferenceFragment(),
 
     private fun upWebServiceTokenSummary() {
         val pref = findPreference<Preference>(PreferKey.webServiceToken) ?: return
-        val token = AppConfig.webServiceToken
-        pref.summary = if (token.length > 8) {
-            "${token.take(4)}****${token.takeLast(4)}"
-        } else {
-            "****"
+        val token = getPrefString(PreferKey.webServiceToken).orEmpty()
+        pref.summary = when {
+            token.isEmpty() -> getString(R.string.web_service_token_summary)
+            token.length > 8 -> "${token.take(4)}****${token.takeLast(4)}"
+            else -> "****"
         }
     }
 

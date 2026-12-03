@@ -3,13 +3,13 @@ package io.legado.app.api.controller
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.net.toUri
 import com.bumptech.glide.Glide
 import io.legado.app.api.ReturnData
 import io.legado.app.constant.EventBus
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
-import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoBooksDirException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
@@ -25,11 +25,12 @@ import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.GSON
 import io.legado.app.utils.cnCompare
+import io.legado.app.utils.externalFiles
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.printOnDebug
-import io.legado.app.utils.stackTraceStr
 import io.legado.app.utils.toastOnUi
+import io.legado.app.web.WebRequestPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import splitties.init.appCtx
@@ -39,10 +40,24 @@ import java.util.concurrent.TimeUnit
 
 object BookController {
 
-    private lateinit var book: Book
-    private var bookSource: BookSource? = null
-    private var bookUrl: String = ""
     private val defaultCoverCache by lazy { WeakHashMap<Drawable, Bitmap>() }
+
+    /** Allows Web cover requests to read network images or files in the app's cover directory. */
+    internal fun getWebCover(parameters: Map<String, List<String>>): ReturnData {
+        val path = parameters["path"]?.singleOrNull()?.takeIf { it.isNotBlank() }
+            ?: return getCover(emptyMap())
+        if (path.startsWith("https://", true) || path.startsWith("http://", true)) {
+            return getCover(parameters)
+        }
+        val root = File(appCtx.externalFiles, "covers")
+        val file = File(path)
+        if (file.isAbsolute && file.parentFile == root &&
+            WebRequestPolicy.resolveDirectChild(root, file.name)?.isFile == true
+        ) {
+            return getCover(parameters)
+        }
+        return getCover(emptyMap())
+    }
 
     /**
      * 书架所有书籍
@@ -91,8 +106,8 @@ object BookController {
                         .get()
                 }
                 returnData.setData(defaultBitmap)
-            } catch (e: Exception) {
-                returnData.setErrorMsg(e.localizedMessage ?: "getCover error")
+            } catch (_: Exception) {
+                returnData.setErrorMsg("读取封面失败")
             }
         }
     }
@@ -106,13 +121,9 @@ object BookController {
             ?: return returnData.setErrorMsg("bookUrl为空")
         val src = parameters["path"]?.firstOrNull()
             ?: return returnData.setErrorMsg("图片链接为空")
-        val width = parameters["width"]?.firstOrNull()?.toInt() ?: 640
-        if (this.bookUrl != bookUrl) {
-            this.book = appDb.bookDao.getBook(bookUrl)
-                ?: return returnData.setErrorMsg("bookUrl不对")
-            this.bookSource = appDb.bookSourceDao.getBookSource(book.origin)
-        }
-        this.bookUrl = bookUrl
+        val width = parameters["width"]?.firstOrNull()?.toIntOrNull()?.coerceIn(1, 2048) ?: 640
+        val book = appDb.bookDao.getBook(bookUrl) ?: return returnData.setErrorMsg("bookUrl不对")
+        val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
         val bitmap = runBlocking {
             ImageProvider.cacheImage(book, src, bookSource)
             ImageProvider.getImage(book, src, width)
@@ -152,8 +163,8 @@ object BookController {
                 appDb.bookDao.update(book)
                 return returnData.setData(toc)
             }
-        } catch (e: Exception) {
-            return returnData.setErrorMsg(e.localizedMessage ?: "refresh toc error")
+        } catch (_: Exception) {
+            return returnData.setErrorMsg("刷新目录失败")
         }
     }
 
@@ -220,8 +231,8 @@ object BookController {
                 }
             }
             returnData.setData(content)
-        } catch (e: Exception) {
-            returnData.setErrorMsg(e.stackTraceStr)
+        } catch (_: Exception) {
+            returnData.setErrorMsg("读取正文失败")
         }
         return returnData
     }
@@ -229,9 +240,12 @@ object BookController {
     /**
      * 保存书籍
      */
-    suspend fun saveBook(postData: String?): ReturnData {
+    suspend fun saveBook(postData: String?, allowLocal: Boolean = true): ReturnData {
         val returnData = ReturnData()
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
+            if (!allowLocal && (book.isLocal || appDb.bookDao.getBook(book.bookUrl)?.isLocal == true)) {
+                return returnData.setErrorMsg("请通过传书页面导入本地书籍")
+            }
             AppWebDav.uploadBookProgress(book)
             book.save()
             return returnData.setData("")
@@ -246,7 +260,7 @@ object BookController {
         val returnData = ReturnData()
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
             // web 端传来的是搜索/阅读用的轻量 Book，清缓存要按库里的记录拿缓存目录名
-            val shelfBook = appDb.bookDao.getBook(book.bookUrl) ?: book
+            val shelfBook = appDb.bookDao.getBook(book.bookUrl) ?: return returnData.setData("")
             ReadBook.clearIfReading(shelfBook.bookUrl)
             shelfBook.delete()
             // 移出书架要连缓存一起清，否则清单会让这份缓存一直留在磁盘上
@@ -294,20 +308,30 @@ object BookController {
         files: Map<String, String>,
     ): ReturnData {
         val returnData = ReturnData()
-        val fileName = parameters["fileName"]?.firstOrNull()
+        val fileName = parameters["fileName"]?.singleOrNull()
             ?: return returnData.setErrorMsg("fileName 不能为空")
+        if (!WebRequestPolicy.isUploadName(fileName)) {
+            return returnData.setErrorMsg("文件名无效")
+        }
         val fileData = files["fileData"]
             ?: return returnData.setErrorMsg("fileData 不能为空")
         kotlin.runCatching {
+            val directory = AppConfig.defaultBookTreeUri?.toUri()
+            if (directory != null && directory.scheme != "content") {
+                val path = directory.path ?: throw SecurityException()
+                if (WebRequestPolicy.resolveDirectChild(File(path), fileName) == null) {
+                    throw SecurityException()
+                }
+            }
             val uri = LocalBook.saveBookFile(File(fileData).inputStream(), fileName)
             LocalBook.importFile(uri)
         }.onFailure {
             // web传书在浏览器上操作，app内原本毫无感知，成败都在本机弹Toast提示
-            appCtx.toastOnUi("Web传书失败：${it.localizedMessage ?: "未知错误"}")
+            appCtx.toastOnUi("Web传书失败")
             return when (it) {
                 is NoBooksDirException -> returnData.setErrorMsg("未设置书籍保存位置，请在App设置中设置")
                 is SecurityException -> returnData.setErrorMsg("需重新设置书籍保存位置!")
-                else -> returnData.setErrorMsg("保存书籍错误\n${it.localizedMessage}")
+                else -> returnData.setErrorMsg("保存书籍错误")
             }
         }.onSuccess { book ->
             appCtx.toastOnUi("《${book.name}》添加书架成功")

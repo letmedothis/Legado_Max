@@ -768,12 +768,18 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         }
 
     var webServiceToken: String
-        get() = appCtx.getPrefString(PreferKey.webServiceToken, "")
-            .orEmpty()
-            .ifBlank { AppConst.androidId }
+        @Synchronized get() {
+            val configured = appCtx.getPrefString(PreferKey.webServiceToken, "").orEmpty()
+            return configured.ifBlank {
+                newWebServiceToken().also { webServiceToken = it }
+            }
+        }
         set(value) {
             appCtx.putPrefString(PreferKey.webServiceToken, value)
         }
+
+    /** Generates a credential for the existing LAN pairing setting. */
+    fun newWebServiceToken(): String = java.util.UUID.randomUUID().toString()
 
     var unsafeSsl: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.unsafeSsl, false)

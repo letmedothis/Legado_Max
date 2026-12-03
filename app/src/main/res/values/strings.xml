@@ -105,6 +105,9 @@
     <string name="web_service_auth_title">Web Service Auth</string>
     <string name="web_service_auth_summary">Require token for API access. Recommended to enable on public networks</string>
     <string name="web_service_token_title">Web Service Token</string>
+    <string name="web_service_regenerate_token">Regenerate token</string>
+    <string name="web_service_allow_lan">Allow access from the local network</string>
+    <string name="web_service_allow_lan_summary">On: listen on all IPv4 interfaces. Off: allow this device only.</string>
     <string name="web_service_token_summary">Set the token for web service authentication</string>
     <string name="local_network_permission_rationale">Android 17 and above restricts local network access; grant the nearby devices permission so other devices can connect to the Web service</string>
     <string name="local_network_permission_denied">Local network permission denied, Web service stopped</string>

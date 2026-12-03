@@ -94,6 +94,7 @@ object BackupConfig {
         PreferKey.launcherIcon,
         PreferKey.bitmapCacheSize,
         PreferKey.webServiceWakeLock,
+        PreferKey.webServiceToken,
         PreferKey.readAloudWakeLock,
         PreferKey.audioPlayWakeLock,
         PreferKey.backupPassword,

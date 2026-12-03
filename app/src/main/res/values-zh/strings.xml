@@ -103,6 +103,9 @@
     <string name="web_service_auth_title">Web服务认证</string>
     <string name="web_service_auth_summary">要求API请求携带Token认证，在公共网络下建议开启</string>
     <string name="web_service_token_title">Web服务Token</string>
+    <string name="web_service_regenerate_token">重新生成令牌</string>
+    <string name="web_service_allow_lan">允许局域网访问</string>
+    <string name="web_service_allow_lan_summary">开启时监听所有 IPv4 接口，关闭时仅允许本机访问。</string>
     <string name="web_service_token_summary">设置Web服务认证令牌</string>
     <string name="local_network_permission_rationale">Android 17 起限制了局域网访问，授予「附近的设备」权限后其他设备才能连接 Web 服务</string>
     <string name="local_network_permission_denied">未授予本地网络权限，Web 服务已停止</string>

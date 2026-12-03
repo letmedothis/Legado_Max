@@ -223,6 +223,7 @@ object PreferKey {
     const val webServiceWakeLock = "webServiceWakeLock"
     const val webServiceToken = "webServiceToken"
     const val webServiceAuthEnabled = "webServiceAuthEnabled"
+    const val webServiceAllowLan = "webServiceAllowLan"
     const val unsafeSsl = "unsafeSsl"
     const val audioPlayWakeLock = "audioPlayWakeLock"
     const val audioPlayCache = "audioPlayCache"

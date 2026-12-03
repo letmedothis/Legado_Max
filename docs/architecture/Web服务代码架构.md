@@ -36,6 +36,15 @@ app/src/main/java/io/legado/app/
 | HttpServer.kt      | 配置端口(默认1122) | REST API服务                    |
 | WebSocketServer.kt | HTTP端口+1         | 实时通信服务                    |
 
+## 访问边界
+
+- 「允许局域网访问」默认开启，以延续现有配置。开启时绑定所有 IPv4 接口，允许 App 当前公布的 IP 地址以及本机地址作为 Host。关闭时两个端口都绑定 `127.0.0.1`。
+- 浏览器使用内置网页。同源 HTTP 请求使用 Web 服务页面的 Origin，WebSocket 使用同一主机上 HTTP 端口的 Origin。跨站请求及 CORS 预检返回 403。写操作及可能刷新目录的两个 GET 接口还要求同源请求信号。无浏览器头的命令行客户端可发送 Bearer、`X-Legado-Client` 请求头或使用 JSON POST。
+- 鉴权开关沿用现有设置。启用时，HTTP API 与 WebSocket 握手统一校验令牌。原有自定义令牌保留，未设置自定义令牌时生成随机令牌。客户端优先使用 `Authorization: Bearer`，旧的 `token` 请求头及查询参数保留作兼容入口。
+- 内置网页经 `/pair` 提交令牌，再使用 HttpOnly、SameSite=Strict 的浏览器会话 Cookie。会话与当前令牌和本次服务启动绑定。更换令牌后旧会话失效。配对凭据只用于可信网络中的本地 HTTP 服务。
+- JSON 请求体上限为 8 MiB，传书 multipart 请求上限为 64 MiB。WebSocket 输入在分配帧内存前检查，单条消息上限为 32 KiB，最多 128 个分片。HTTP 和 WebSocket 分别最多接纳 16 和 8 个活跃连接，入口饱和时关闭新增连接。
+- 上传文件名只允许目录内的单个文件名。Web 本地封面只从应用的封面目录读取。备份通过固定路由生成，配对令牌属于设备设置。
+
 ## HTTP API接口
 
 ### GET 请求
@@ -83,8 +92,8 @@ app/src/main/java/io/legado/app/
 
 ### 新增HTTP API
 
-1. 在 `HttpServer.kt` 的 `when(uri)` 中添加新路由
-2. 在 `controller/` 下创建对应的Controller
+1. 在 `HttpServer.kt` 中添加处理路由。新增 GET API 也要登记在鉴权路由表。
+2. 在 `controller/` 下创建或复用对应的 Controller。
 
 ### 新增WebSocket服务
 
@@ -114,7 +123,7 @@ app/src/main/java/io/legado/app/
 
 - 继承 `NanoHTTPD`，轻量级HTTP服务器
 - 处理GET/POST请求，路由到对应Controller
-- 支持CORS跨域请求
+- 内置同源请求通过 Host、Origin 和鉴权检查
 - 大数据响应使用Pipe流式传输
 
 ### WebSocketServer.kt
