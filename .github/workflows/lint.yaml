@@ -82,10 +82,22 @@ jobs:
 
       - name: Upload Test Reports
         if: ${{ !cancelled() && (steps.android-checks.outcome == 'success' || steps.android-checks.outcome == 'failure') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: |
             app/build/reports/tests/testAppMaxDebugUnitTest
             app/build/test-results/testAppMaxDebugUnitTest
           retention-days: 7
+          overwrite: true
+
+      - name: Upload Android Lint reports
+        if: ${{ failure() && steps.android-checks.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-lint-reports
+          path: |
+            app/build/reports/lint-results-appMaxDebug.*
+            app/build/intermediates/lint_intermediate_text_report/appMaxDebug/lintReportAppMaxDebug/lint-results-appMaxDebug.txt
+          retention-days: 7
+          overwrite: true

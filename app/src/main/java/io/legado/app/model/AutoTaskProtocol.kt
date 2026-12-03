@@ -1,8 +1,13 @@
 package io.legado.app.model
 
+import android.Manifest
+import android.app.Notification
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.NotificationId
@@ -128,7 +133,7 @@ object AutoTaskProtocol {
         val latestTitle = getLatestChapterTitle(afterList)
         val titleTpl = notifyObj?.let { getString(it, "title") }
         val contentTpl = notifyObj?.let { getString(it, "content") }
-        if (shouldNotify) {
+        val notified = if (shouldNotify) {
             notifyBookUpdate(
                 context = context,
                 book = book,
@@ -137,6 +142,8 @@ object AutoTaskProtocol {
                 titleTpl = titleTpl,
                 contentTpl = contentTpl
             )
+        } else {
+            false
         }
         var cacheCount = 0
         if (shouldCache) {
@@ -147,7 +154,7 @@ object AutoTaskProtocol {
                 cacheCount = end - start + 1
             }
         }
-        return buildSummary(book, newCount, shouldNotify, cacheCount)
+        return buildSummary(book, newCount, notified, cacheCount)
     }
 
     private fun handleNotify(
@@ -189,8 +196,11 @@ object AutoTaskProtocol {
             .setOnlyAlertOnce(true)
             .setPriority(priority)
             .build()
-        NotificationManagerCompat.from(context).notify(notifyId, notification)
-        return "通知: $title"
+        return if (postNotification(context, notifyId, notification)) {
+            "通知: $title"
+        } else {
+            "未发送通知: $title（应用通知未启用）"
+        }
     }
 
     private fun notifyBookUpdate(
@@ -200,7 +210,7 @@ object AutoTaskProtocol {
         latestTitle: String?,
         titleTpl: String?,
         contentTpl: String?
-    ) {
+    ): Boolean {
         val time = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
         val defaultTitle = context.getString(R.string.auto_task_book_update_title, book.name)
         val defaultContent = if (latestTitle.isNullOrBlank()) {
@@ -220,7 +230,25 @@ object AutoTaskProtocol {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        NotificationManagerCompat.from(context).notify(notifyId, notification)
+        return postNotification(context, notifyId, notification)
+    }
+
+    private fun postNotification(context: Context, id: Int, notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val manager = NotificationManagerCompat.from(context)
+        if (!manager.areNotificationsEnabled()) return false
+        return try {
+            manager.notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            // 授权可能在检查后、通知发布前被撤销。
+            false
+        }
     }
 
     private fun buildSummary(

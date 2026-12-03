@@ -17,6 +17,8 @@
 
 用户下载入口为 [本仓库 GitHub Releases](https://github.com/letmedothis/Legado_Max/releases)。Actions 工件用于跨 job 交付 APK 和保留测试报告、混淆映射等诊断材料。发版前会核对三个 Release 变体各含三个 ABI，以及一个通用 Debug APK。
 
+质量检查、Web 构建、版本准备、APK 打包或发布任一环节失败时，`Generate failure report` 会在同一次发布运行里自动执行。运行页的 Summary 显示失败步骤及日志链接，Artifacts 中的 `failure-report` 收录摘要和本次运行可取得的单测、Android Lint 报告。失败的质量检查仍会阻止打包与发布。
+
 ## 版本编号
 
 - `prepare` 按 Actions 运行创建时间生成上海时区版本名 `3.YY.MMDDHHmm.<run_number>`，例如 `3.26.12031200.38`。这套编号用于 APK 文件名、Release 标题和 Git 标签。Debug 包的 Android `versionName` 保留现有 `debug` 后缀。

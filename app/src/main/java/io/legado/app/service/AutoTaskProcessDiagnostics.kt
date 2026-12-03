@@ -27,9 +27,7 @@ internal object AutoTaskProcessDiagnostics {
                     val app = context.applicationContext
                     if (!app.getPrefBoolean(PreferKey.autoTaskService)) return@runCatching
                     recordProcessStart()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        recordHistoricalExits(app)
-                    }
+                    recordHistoricalExits(app)
                 }.onFailure { error ->
                     AutoTaskDiagnostics.record("process-${Process.myPid()}",
                         "process.diagnostics_failed", "error=${error.javaClass.simpleName}")
@@ -53,6 +51,7 @@ internal object AutoTaskProcessDiagnostics {
     }
 
     private fun recordHistoricalExits(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         try {
             val manager = context.getSystemService(ActivityManager::class.java) ?: return
             val now = System.currentTimeMillis()

@@ -219,15 +219,17 @@ internal object AutoTaskScheduler {
     }
 
     private fun startForeground(context: Context, action: String, scheduledAt: Long = 0, recovery: Boolean = false) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager?.getNotificationChannel(AppConst.channelIdWeb) == null) {
-            manager?.createNotificationChannel(NotificationChannel(AppConst.channelIdWeb,
-                context.getString(R.string.web_service), NotificationManager.IMPORTANCE_DEFAULT).apply {
-                enableLights(false)
-                enableVibration(false)
-                setSound(null, null)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager?.getNotificationChannel(AppConst.channelIdWeb) == null) {
+                manager?.createNotificationChannel(NotificationChannel(AppConst.channelIdWeb,
+                    context.getString(R.string.web_service), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    enableLights(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                })
+            }
         }
         // Unlike the old getService/startService path, explicitly request foreground execution.
         ContextCompat.startForegroundService(context, Intent(context, AutoTaskService::class.java).apply {

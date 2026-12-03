@@ -278,3 +278,77 @@ jobs:
           fi
           gh release create "$TAG" apk/*.apk --target "$GITHUB_SHA" \
             --title "阅读 Max $VERSION" --notes-file release-notes.md "${flags[@]}"
+
+  failure_report:
+    name: Generate failure report
+    needs: [quality, web, prepare, build, publish]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      JOB_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Collect failure details
+        shell: bash
+        run: |
+          mkdir -p failure-report
+          report=failure-report/summary.md
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            printf '## 质检失败报告\n\n'
+            printf '提交：%s · [Actions 运行（第 %s 次尝试）](%s/attempts/%s)\n\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$run_url" "$GITHUB_RUN_ATTEMPT"
+            printf '| 环节 | 结果 |\n| --- | --- |\n'
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$JOB_RESULTS"
+            printf '\n### 失败步骤与日志\n\n'
+            if ! gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+              jq -r '.[] | .jobs[] | select(.conclusion == "failure") |
+                . as $job | ([.steps[]? | select(.conclusion == "failure") | .name] | join("、")) as $steps |
+                "- [\($job.name)](\($job.html_url))：\(if $steps == "" then "查看任务日志" else $steps end)"'; then
+              printf -- '- 无法读取步骤详情，请打开上方 Actions 运行链接。\n'
+            fi
+          } > "$report"
+
+          printf '\n### 诊断文件\n\n' >> "$report"
+          if available="$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            jq -r '.[] | .artifacts[] | select(.expired == false) | .name')"; then
+            for artifact in unit-test-reports android-lint-reports; do
+              if grep -Fxq "$artifact" <<< "$available"; then
+                if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                  --name "$artifact" --dir "failure-report/$artifact"; then
+                  printf -- '- 已收录 %s。\n' "$artifact" >> "$report"
+                else
+                  printf -- '- 无法打包 %s，可在运行页的 Artifacts 下载原件。\n' "$artifact" >> "$report"
+                fi
+              else
+                printf -- '- 本次运行未生成 %s。\n' "$artifact" >> "$report"
+              fi
+            done
+          else
+            printf -- '- 无法读取产物列表，请查看运行页的 Artifacts。\n' >> "$report"
+          fi
+          if [[ -d failure-report/android-lint-reports ]]; then
+            lint_report="$(find failure-report/android-lint-reports -name 'lint-results-appMaxDebug.txt' -type f -print -quit)"
+            if [[ -n "$lint_report" ]]; then
+              {
+                printf '\n### Android Lint 错误（前 60 条）\n\n'
+                printf '%s\n' '```text'
+                awk '/: Error:/ && ++count <= 60 { print }' "$lint_report"
+                printf '%s\n' '```'
+              } >> "$report"
+            fi
+          fi
+          tee -a "$GITHUB_STEP_SUMMARY" < "$report"
+
+      - name: Upload consolidated failure report
+        uses: actions/upload-artifact@v7
+        with:
+          name: failure-report
+          path: failure-report/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
