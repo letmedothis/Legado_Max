@@ -18,7 +18,7 @@ CLAUDE.md 是项目级稳定契约，不是状态记录。只收录：固定规�
 
 1. **开发完成**：在本地完成实现、必要的测试代码和文档，审查 diff，确认对应的 workflow 与触发分支。
 2. **调试验证**：通过已有且已授权的流程让目标提交进入 Actions。检查运行对应的提交 SHA，按失败的 job、step 和日志定位问题，在本地修复，再用 Actions 复验。报告各项实际状态和运行链接，缺少对应运行或 CI 用例时标为待验证。
-3. **打包发版**：通过现有 workflow 生成并检查 APK，按目标分支和触发条件走开发版或正式发布流程。触发带发布副作用的 workflow 前确认发布授权。Git 操作执行本文件与 [AGENTS.md](AGENTS.md) 的安全约定。
+3. **打包发版**：推送 `main` 后，GitHub Actions 在质量检查和 APK 构建通过后自动发布正式版。手动运行可选择预发布或正式版。AI 在推送 `main` 或手动运行发布流程前须确认发布授权。Git 操作执行本文件与 [AGENTS.md](AGENTS.md) 的安全约定。
 
 ## Architecture
 
@@ -147,7 +147,7 @@ Compose 规范拆分为 8 个文件，位于 `docs/project-rules/compose/`（目
 
 ## CI/CD
 
-`main` 推送后，`test.yml` 运行质量检查、Web 构建和 APK 打包。产物在 Actions 中下载。GitHub Releases 由用户授权的同一工作流手动触发。各工作流入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
+`main` 推送后，`test.yml` 运行质量检查、Web 构建和 APK 打包，通过后自动发布正式版到 GitHub Releases。构建产物也可在 Actions 中下载。各工作流入口见 [CI/CD 配置参考](docs/project-rules/ci-cd.md)。
 
 ## Conventions
 

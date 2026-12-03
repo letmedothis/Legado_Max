@@ -8,12 +8,12 @@
 
 | 文件 | 名称 | 触发 | 职责 |
 | --- | --- | --- | --- |
-| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug。手动运行时由 `publish` 发布到 GitHub Releases。 |
+| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug。构建通过后由 `publish` 发布到 GitHub Releases。 |
 | `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。 |
 | `build-onlyDebug.yaml` | Build PR and Debug APKs | 目标为 `main` 的 PR 或手动运行 | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。 |
 | `web.yml` | Build Web | APK 工作流调用或手动运行 | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。 |
 
-本地 `main` 提交后，经用户授权快进推送到 `origin/main`。这次 push 自动执行质量检查和 APK 打包，产物由该次 Actions 运行保管。Web 构建是该运行的依赖，Web 和 Android 同时变化时也只执行一次自动 APK 矩阵。发版时在同一工作流中选择 `main` 并手动运行。
+本地 `main` 提交后，经用户授权推送和发布，以快进方式推送到 `origin/main`。这次 push 自动执行质量检查、Web 构建和 APK 打包，通过后发布正式版。产物也可在该次 Actions 运行中下载。Web 和 Android 同时变化时只执行一次 APK 构建矩阵。需要预发布时，在同一工作流中选择 `main` 并手动运行。
 
 用户下载入口为 [本仓库 GitHub Releases](https://github.com/letmedothis/Legado_Max/releases)。Actions 工件用于跨 job 交付 APK 和保留测试报告、混淆映射等诊断材料。发版前会核对三个 Release 变体各含三个 ABI，以及一个通用 Debug APK。
 
@@ -23,7 +23,7 @@
 
 - `prepare` 按 Actions 运行创建时间生成上海时区版本名 `3.YY.MMDDHHmm.<run_number>`，例如 `3.26.12031200.38`。这套编号用于 APK 文件名、Release 标题和 Git 标签。Debug 包的 Android `versionName` 保留现有 `debug` 后缀。
 - Android `versionCode` 采用 `300000000 + run_number`，高于迁移前的 `yyDDDHHmm` 版本码。同一发布的所有包共用同一版本码。保留唯一发布 workflow 与其运行序号；如需迁移 workflow，应先确定新版本码基线。
-- 手动运行时选择发布类型，默认预发布。正式标签为版本名，预发布标签加 `beta-`，都绑定构建提交。
+- 推送 `main` 发布正式版。手动运行时可选择发布类型，默认预发布。正式标签为版本名，预发布标签加 `beta-`，都绑定构建提交。
 - 重跑复用原编号。已有同标签且提交、附件均匹配时跳过上传，未完成的同名草稿需要先核对。旧运行发现已有更新的发布标签时会停止发布。
 
 ## 发布说明（Release Notes）的组成

@@ -50,7 +50,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TYPE: ${{ inputs.release_type }}
+          RELEASE_TYPE: ${{ github.event_name == 'push' && 'release' || inputs.release_type }}
         run: |
           created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
           version="3.$(TZ=Asia/Shanghai date --date="$created_at" '+%y.%m%d%H%M').$GITHUB_RUN_NUMBER"
@@ -196,7 +196,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
