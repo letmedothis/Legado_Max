@@ -37,12 +37,7 @@ GitHub Release 属于本仓库。Gitee 分发仅在本仓库配置 `GITEE_OWNER`
 - **降级**：任一 API 失败都只写一句提示，退出码仍为 0，绝不阻塞发版；生成结果同时写进 job 日志便于排查。
 - **落地渠道**：GitHub Release（正式 + 预发布）与 Gitee Release 的正文；Telegram 频道只推更新内容（单条消息有长度上限，不追加贡献者明细）。
 
-本地调试（无 token 时受 GitHub 未认证 60 次/小时的限流约束，可先传 `--base` 缩小范围）：
-
-```bash
-node .github/scripts/release-notes.mjs --repo Suml-1/Legado_Max --base <tag> --head main \
-  --out notes.md --max-pr-lookups 20
-```
+排查发布说明时，在对应提交的 Actions 日志中查看 `Generate Contributor Notes`。发布流程以 `github.repository` 和本次构建提交为输入，使用本仓库的 Release 与提交历史。
 
 ## 检查项与工具链清单
 
