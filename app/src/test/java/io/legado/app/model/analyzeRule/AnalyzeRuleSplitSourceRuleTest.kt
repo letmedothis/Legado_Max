@@ -1,5 +1,6 @@
 package io.legado.app.model.analyzeRule
 
+import io.legado.app.model.analyzeRule.AnalyzeRule.Mode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
