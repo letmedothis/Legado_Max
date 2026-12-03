@@ -66,6 +66,7 @@ data class BackupManifest(
     companion object {
 
         const val FILE_NAME = "manifest.json"
+        private const val MAX_MANIFEST_BYTES = 8L * 1024 * 1024
 
         const val FORMAT_V1 = 1
         const val FORMAT_V2 = 2
@@ -84,9 +85,9 @@ data class BackupManifest(
         const val VOLUME_ASSETS = "assets.zip"
 
         fun read(path: File): BackupManifest? {
-            if (!path.exists() || path.length() <= 0) return null
+            if (!path.isFile || path.length() !in 1..MAX_MANIFEST_BYTES) return null
             return runCatching {
-                GSON.fromJsonObject<BackupManifest>(path.readText()).getOrNull()
+                path.inputStream().use { GSON.fromJsonObject<BackupManifest>(it).getOrNull() }
             }.getOrNull()
         }
 
@@ -139,8 +140,18 @@ data class BackupManifest(
             if (manifest.format > FORMAT_V2) {
                 errors.add("不支持的备份格式：${manifest.format}")
             }
+            val root = path.canonicalFile
+            val entryNames = HashSet<String>()
             manifest.entries.forEach { entry ->
-                val file = File(path, entry.name)
+                val name = entry.name
+                val file = File(root, name)
+                if (name.isBlank() || name == "." || name == ".." ||
+                    name.any { it == '/' || it == '\\' || it == ':' || it.isISOControl() } ||
+                    file.canonicalFile != file || !entryNames.add(name)
+                ) {
+                    errors.add("备份清单包含无效或重复条目")
+                    return@forEach
+                }
                 if (!file.exists()) {
                     errors.add("缺少条目：${entry.name}")
                     return@forEach

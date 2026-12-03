@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.viewModelScope
 import io.legado.app.R
 import io.legado.app.base.BaseViewModel
+import io.legado.app.help.globalExecutor
 import io.legado.app.help.storage.BackupFileValidator
 import io.legado.app.help.storage.BackupInfoHelper
 import io.legado.app.help.storage.BackupManifest
@@ -12,6 +13,7 @@ import io.legado.app.help.storage.RestorePolicy
 import io.legado.app.help.storage.ValidationResult
 import io.legado.app.help.storage.ValidationState
 import io.legado.app.ui.widget.components.dialog.MultiSelectItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -72,11 +74,17 @@ class RestoreFileSelectorViewModel(application: Application) : BaseViewModel(app
 
     private var validationJob: Job? = null
     private var restoreJob: Job? = null
+    private var stagingPath: String? = null
 
     /**
      * 扫描备份目录，加载文件列表。
      */
     fun loadFiles(backupPath: String, policyKey: String? = null) {
+        if (stagingPath == backupPath) return
+        stagingPath = backupPath
+        viewModelScope.coroutineContext[Job]?.invokeOnCompletion {
+            globalExecutor.execute { Restore.discardStagingFiles(backupPath) }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val files = BackupInfoHelper.scanRestoreDirectory(backupPath)
 
@@ -234,13 +242,17 @@ class RestoreFileSelectorViewModel(application: Application) : BaseViewModel(app
                 }
                 _uiState.update { it.copy(isRestoring = false, restoreComplete = true) }
                 _events.emit(RestoreFileSelectorEvent.Dismiss)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                val message = e.localizedMessage ?: "恢复失败"
                 _uiState.update {
                     it.copy(
                         isRestoring = false,
-                        restoreError = e.localizedMessage ?: "恢复失败"
+                        restoreError = message
                     )
                 }
+                _events.emit(RestoreFileSelectorEvent.Toast(message))
             }
         }
     }

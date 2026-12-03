@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
@@ -156,11 +157,13 @@ object BackupController {
     private fun startBackup(flight: InFlightBackup) {
         backupScope.launch {
             try {
-                flight.zipFile = executeWebBackup()
-                if (flight.zipFile == null) {
-                    flight.error.set(RuntimeException("ZIP打包失败"))
-                } else {
-                    cachedBackupOverview = generateBackupOverview()
+                Backup.workMutex.withLock {
+                    flight.zipFile = executeWebBackup()
+                    if (flight.zipFile == null) {
+                        flight.error.set(RuntimeException("ZIP打包失败"))
+                    } else {
+                        cachedBackupOverview = generateBackupOverview()
+                    }
                 }
             } catch (e: Throwable) {
                 flight.error.set(e)

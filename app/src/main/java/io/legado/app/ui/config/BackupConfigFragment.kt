@@ -42,10 +42,8 @@ import io.legado.app.ui.widget.dialog.BackupInfoDialog
 import io.legado.app.ui.widget.dialog.BackupSelectorDialog
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.FileDoc
-import io.legado.app.utils.FileUtils
 import io.legado.app.utils.applyTint
 import io.legado.app.utils.applyTopBarTint
-import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.checkWrite
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isContentScheme
@@ -57,6 +55,7 @@ import io.legado.app.utils.toEditable
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -466,28 +465,29 @@ class BackupConfigFragment : PreferenceFragment(),
     private fun restoreWebDav(name: String) {
         waitDialog.setText(getString(R.string.fvd_downloading))
         waitDialog.show()
-        val task = Coroutine.async {
-            AppWebDav.downloadAndUnzipBackup(name)
-        }.onSuccess {
-            if (AppConfig.restoreShowSelector) {
-                showRestoreSelectorFromPath(Backup.backupPath, currentRestorePolicy())
-            } else {
-                waitDialog.setText(getString(R.string.fvd_restoring))
-                val restoreTask = Coroutine.async {
-                    Restore.restoreLocked(Backup.backupPath, currentRestorePolicy()) { itemName ->
+        val task = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val staging = AppWebDav.downloadAndUnzipBackup(name)
+                if (AppConfig.restoreShowSelector) {
+                    showRestoreSelectorFromPath(staging, currentRestorePolicy())
+                    return@launch
+                }
+                try {
+                    waitDialog.setText(getString(R.string.fvd_restoring))
+                    Restore.restoreLocked(staging, currentRestorePolicy()) { itemName ->
                         updateWaitDialog(getString(R.string.restore), itemName)
                     }
-                }.onFinally {
-                    waitDialog.dismiss()
+                } finally {
+                    Restore.discardStaging(staging)
                 }
-                waitDialog.setOnCancelListener {
-                    restoreTask.cancel()
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("WebDav恢复出错\n${e.localizedMessage}", e)
+                appCtx.toastOnUi(getString(R.string.fvd_webdav_restore_error, e.localizedMessage))
+            } finally {
+                waitDialog.dismiss()
             }
-        }.onError {
-            AppLog.put("WebDav恢复出错\n${it.localizedMessage}", it)
-            appCtx.toastOnUi(getString(R.string.fvd_webdav_restore_error, it.localizedMessage))
-            waitDialog.dismiss()
         }
         waitDialog.setOnCancelListener {
             task.cancel()
@@ -513,21 +513,12 @@ class BackupConfigFragment : PreferenceFragment(),
         waitDialog.setText(getString(R.string.fvd_reading_backup))
         waitDialog.show()
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // 解压到临时目录
-                val tempPath = Backup.backupPath
-                FileUtils.delete(tempPath)
-
-                withContext(IO) {
-                    val contentResolver = requireContext().contentResolver
-                    val inputStream = contentResolver.openInputStream(uri)
-                    inputStream?.use {
-                        ZipUtils.unZipToPath(it, tempPath)
-                    }
-                }
-
+                val tempPath = Restore.stageLocalArchive(requireContext(), uri)
                 showRestoreSelectorFromPath(tempPath, currentRestorePolicy())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 waitDialog.dismiss()
                 AppLog.put("读取备份文件出错\n${e.localizedMessage}", e)
@@ -539,16 +530,19 @@ class BackupConfigFragment : PreferenceFragment(),
     /**
      * 从已解压的目录显示恢复文件选择器
      */
-    private fun showRestoreSelectorFromPath(
+    private suspend fun showRestoreSelectorFromPath(
         tempPath: String,
         policy: RestorePolicy = currentRestorePolicy(),
     ) {
         // 选择器自身有独立的进度弹窗，这里必须收起等待框，
         // 否则用户取消选择器后「读取备份文件…」会一直留在屏幕上
         waitDialog.dismiss()
-        showDialogFragment(
-            RestoreFileSelectorDialogFragment.newInstance(tempPath, policy)
-        )
+        try {
+            showDialogFragment(RestoreFileSelectorDialogFragment.newInstance(tempPath, policy))
+        } catch (e: Exception) {
+            Restore.discardStaging(tempPath)
+            throw e
+        }
     }
 
     override fun onDestroyView() {

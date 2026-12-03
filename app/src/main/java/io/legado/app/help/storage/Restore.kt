@@ -5,7 +5,6 @@ import android.net.Uri
 import android.util.Xml
 import androidx.core.content.edit
 import androidx.documentfile.provider.DocumentFile
-import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -67,7 +66,6 @@ import io.legado.app.utils.ACache
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
-import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.createFolderIfNotExist
 import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.externalFiles
@@ -85,13 +83,18 @@ import io.legado.app.utils.openInputStream
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.toastOnUi
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
-import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.UUID
 
 /**
  * 恢复管理类
@@ -154,44 +157,84 @@ object Restore {
         policy: RestorePolicy = RestorePolicy.fromKey(AppConfig.restorePolicyKey),
         onProgress: ((String) -> Unit)? = null,
     ) {
-        LogUtils.d(TAG, "开始恢复备份 uri:$uri policy:${policy.key}")
-        kotlin.runCatching {
+        LogUtils.d(TAG, "开始恢复备份 policy:${policy.key}")
+        try {
             onProgress?.invoke(BackupInfoHelper.getDisplayName("unzipBackup"))
-            FileUtils.delete(Backup.backupPath)
-            // 先落到临时 zip，便于识别整包加密
-            val sourceFile = File(Backup.zipFilePath)
-            FileUtils.delete(sourceFile.absolutePath)
-            if (uri.isContentScheme()) {
-                DocumentFile.fromSingleUri(context, uri)!!.openInputStream()!!.use { input ->
-                    sourceFile.outputStream().use { output -> input.copyTo(output) }
-                }
-            } else {
-                File(uri.path!!).copyTo(sourceFile, overwrite = true)
-            }
-            val zipFile = if (BackupCrypto.isEncrypted(sourceFile)) {
-                val password = LocalConfig.password
-                    ?: throw NoStackTraceException("备份已加密，请先设置备份密码")
-                File("${Backup.zipFilePath}.dec").also { decrypted ->
-                    BackupCrypto.decrypt(sourceFile, decrypted, password)
-                }
-            } else {
-                sourceFile
-            }
+            val staging = stageLocalArchive(context, uri)
             try {
-                ZipUtils.unZipToPath(zipFile, Backup.backupPath)
+                restoreLocked(staging, policy, onProgress)
             } finally {
-                if (zipFile != sourceFile) FileUtils.delete(zipFile.absolutePath)
-                FileUtils.delete(sourceFile.absolutePath)
+                discardStaging(staging)
             }
-        }.onFailure {
-            AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
-            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            appCtx.toastOnUi("恢复备份出错\n${e.localizedMessage}")
+            AppLog.put("恢复备份出错\n${e.localizedMessage}", e)
         }
-        kotlin.runCatching {
-            restoreLocked(Backup.backupPath, policy, onProgress)
-        }.onFailure {
-            appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
-            AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
+    }
+
+    /** Prepares a local backup for either immediate restore or the file selector. */
+    internal suspend fun stageLocalArchive(context: Context, uri: Uri): String = stageArchive {
+        if (uri.isContentScheme()) {
+            DocumentFile.fromSingleUri(context, uri)?.openInputStream()
+                ?: throw IOException("无法打开备份文件")
+        } else {
+            File(uri.path ?: throw IOException("无效的备份文件路径")).inputStream()
+        }
+    }
+
+    /** Copies, decrypts and extracts into a new workspace independent of automatic backup. */
+    internal suspend fun stageArchive(openArchive: suspend () -> InputStream): String {
+        val workspace = File(appCtx.cacheDir, "restore-${UUID.randomUUID()}.tmp")
+        val source = File(workspace, "source.zip")
+        val decrypted = File(workspace, "decrypted.zip")
+        val staging = File(workspace, "entries")
+        try {
+            return withContext(IO) {
+                if (!staging.mkdirs()) throw IOException("无法创建恢复暂存目录")
+                try {
+                    openArchive().use { input ->
+                        source.outputStream().use { output ->
+                            RestoreArchive.copyWithin(input, output, RestoreArchive.MAX_SOURCE_BYTES)
+                        }
+                    }
+                    val zip = if (BackupCrypto.isEncrypted(source)) {
+                        val password = LocalConfig.password
+                            ?: throw NoStackTraceException("备份已加密，请先设置备份密码")
+                        BackupCrypto.decrypt(source, decrypted, password)
+                        decrypted
+                    } else {
+                        source
+                    }
+                    RestoreArchive.extract(zip, staging)
+                    staging.absolutePath
+                } finally {
+                    source.delete()
+                    decrypted.delete()
+                }
+            }
+        } catch (e: Exception) {
+            discardStaging(staging.absolutePath)
+            throw e
+        }
+    }
+
+    /** Cleans only workspaces created by this restore flow. */
+    internal suspend fun discardStaging(path: String) {
+        withContext(IO + NonCancellable) {
+            discardStagingFiles(path)
+        }
+    }
+
+    internal fun discardStagingFiles(path: String) {
+        val staging = File(path)
+        val workspace = staging.parentFile ?: return
+        if (staging.name == "entries" && workspace.parentFile == appCtx.cacheDir &&
+            workspace.name.startsWith("restore-") && workspace.name.endsWith(".tmp") &&
+            !workspace.deleteRecursively()
+        ) {
+            LogUtils.d(TAG, "恢复暂存目录清理失败")
         }
     }
 
@@ -206,8 +249,10 @@ object Restore {
         policy: RestorePolicy = RestorePolicy.fromKey(AppConfig.restorePolicyKey),
         onProgress: ((String) -> Unit)? = null,
     ) {
-        Backup.workMutex.withLock {
-            executeRestore(path, null, policy, onProgress)
+        withContext(IO) {
+            Backup.workMutex.withLock {
+                executeRestore(path, null, policy, onProgress)
+            }
         }
     }
 
@@ -224,12 +269,9 @@ object Restore {
         onProgress: ((String) -> Unit)? = null,
     ) {
         LogUtils.d(TAG, "开始选择性恢复 path:$path files:${selectedFiles.joinToString()} policy:${policy.key}")
-        Backup.workMutex.withLock {
-            try {
+        withContext(IO) {
+            Backup.workMutex.withLock {
                 executeRestore(path, selectedFiles.toSet(), policy, onProgress)
-            } catch (e: Exception) {
-                appCtx.toastOnUi("恢复备份出错\n${e.localizedMessage}")
-                AppLog.put("选择性恢复备份出错\n${e.localizedMessage}", e)
             }
         }
     }
@@ -243,7 +285,11 @@ object Restore {
         policy: RestorePolicy,
         onProgress: ((String) -> Unit)? = null,
     ) {
-        val plan = RestorePlan.build(File(path), selected, policy)
+        val dir = File(path)
+        val plan = RestorePlan.build(dir, selected, policy)
+        if (plan.manifest == null && File(dir, BackupManifest.FILE_NAME).exists()) {
+            throw NoStackTraceException("备份清单无法读取")
+        }
         LogUtils.d(TAG, "恢复计划 ${plan.describe()}")
         fun progress(fileName: String) {
             onProgress?.invoke(BackupInfoHelper.getDisplayName(fileName))
@@ -276,14 +322,15 @@ object Restore {
             AppLog.put("恢复前停止缓存任务失败\n${it.localizedMessage}", it)
         }
 
-        // 先留一份现有章节：包内没有目录的书（或意外被级联删除的目录）恢复后回填
-        val chapterSnapshot = snapshotChapters()
-
         // 数据库整体单事务：任何一步抛异常都会回滚，不留半恢复状态
         try {
             appDb.withTransaction {
+                val chapterSnapshot = snapshotChapters()
                 restoreDatabase(plan, onProgress)
+                refillChapters(plan, chapterSnapshot)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLog.put("恢复数据库失败，事务已回滚\n${e.localizedMessage}", e)
             throw e
@@ -291,9 +338,6 @@ object Restore {
 
         // 文件与偏好配置：数据库成功后执行，单项失败只记日志
         restoreConfigAndFiles(plan, onProgress)
-
-        // 章节回填：包内没有目录的书继续用恢复前的目录
-        refillChapters(plan, chapterSnapshot)
 
         progress("applyRestoreConfig")
         ReadBookConfig.apply {
@@ -377,15 +421,21 @@ object Restore {
         // 书源（兼容旧版本格式）
         if (plan.has("bookSource.json")) {
             progress("bookSource.json")
-            val list = fileToListT<BookSource>(plan.dir.path, "bookSource.json")
+            val file = File(plan.dir, "bookSource.json")
+            val list = try {
+                fileToListT<BookSource>(plan.dir.path, file.name)
+            } catch (e: IOException) {
+                try {
+                    ImportOldData.importOldSource(file.readText())
+                } catch (legacyError: Exception) {
+                    e.addSuppressed(legacyError)
+                    throw e
+                }
+                null
+            }
             if (list != null) {
                 if (plan.shouldReplace("bookSource.json")) appDb.bookSourceDao.deleteAll()
                 appDb.bookSourceDao.insert(*list.toTypedArray())
-            } else {
-                val bookSourceFile = File(plan.dir, "bookSource.json")
-                if (bookSourceFile.exists()) {
-                    runCatching { ImportOldData.importOldSource(bookSourceFile.readText()) }
-                }
             }
         }
 
@@ -431,25 +481,21 @@ object Restore {
         // 首页模块
         if (plan.has("homepage.json")) {
             progress("homepage.json")
-            File(plan.dir, "homepage.json").takeIf { it.exists() }?.runCatching {
-                val obj = GSON.fromJsonObject<Map<String, JsonElement>>(readText()).getOrNull()
-                if (obj != null) {
-                    if (plan.shouldReplace("homepage.json")) {
-                        appDb.homepageModuleDao.deleteAll()
-                        appDb.homepageCustomSetDao.deleteAll()
-                    }
-                    (obj["modules"] as? JsonArray)?.let { array ->
-                        GSON.fromJsonArray<HomepageModule>(array.toString()).getOrNull()
-                            ?.let { appDb.homepageModuleDao.upsertAll(it) }
-                    }
-                    (obj["customSets"] as? JsonArray)?.let { array ->
-                        GSON.fromJsonArray<HomepageCustomSet>(array.toString()).getOrNull()
-                            ?.forEach { appDb.homepageCustomSetDao.upsert(it) }
-                    }
-                }
-            }?.onFailure {
-                AppLog.put("恢复首页数据出错\n${it.localizedMessage}", it)
+            val data = File(plan.dir, "homepage.json").inputStream().use {
+                GSON.fromJsonObject<Map<String, JsonElement>>(it).getOrThrow()
             }
+            val modules = data["modules"]?.let {
+                GSON.fromJsonArray<HomepageModule>(it.toString()).getOrThrow()
+            }
+            val customSets = data["customSets"]?.let {
+                GSON.fromJsonArray<HomepageCustomSet>(it.toString()).getOrThrow()
+            }
+            if (plan.shouldReplace("homepage.json")) {
+                if (modules != null) appDb.homepageModuleDao.deleteAll()
+                if (customSets != null) appDb.homepageCustomSetDao.deleteAll()
+            }
+            modules?.let { appDb.homepageModuleDao.upsertAll(it) }
+            customSets?.forEach { appDb.homepageCustomSetDao.upsert(it) }
         }
 
         // 替换规则
@@ -569,18 +615,11 @@ object Restore {
         // 服务器配置（需要解密）
         if (plan.has("servers.json")) {
             progress("servers.json")
-            File(plan.dir, "servers.json").takeIf { it.exists() }?.runCatching {
-                var json = readText()
-                if (!json.isJsonArray()) {
-                    json = aes.decryptStr(json)
-                }
-                GSON.fromJsonArray<Server>(json).getOrNull()?.let { list ->
-                    if (plan.shouldReplace("servers.json")) appDb.serverDao.deleteAll()
-                    appDb.serverDao.insert(*list.toTypedArray())
-                }
-            }?.onFailure {
-                AppLog.put("恢复服务器配置出错\n${it.localizedMessage}", it)
-            }
+            val json = File(plan.dir, "servers.json").readText()
+            val clearText = if (json.isJsonArray()) json else aes.decryptStr(json)
+            val servers = GSON.fromJsonArray<Server>(clearText).getOrThrow()
+            if (plan.shouldReplace("servers.json")) appDb.serverDao.deleteAll()
+            appDb.serverDao.insert(*servers.toTypedArray())
         }
 
         // 直链上传配置
@@ -832,26 +871,16 @@ object Restore {
      * @param T 数据类型
      * @param path 备份目录路径
      * @param fileName JSON文件名
-     * @return 解析后的列表，文件不存在或解析失败返回null
+     * @return 解析后的列表，文件不存在时返回 null。解析失败会中止恢复。
      */
     private inline fun <reified T> fileToListT(path: String, fileName: String): List<T>? {
-        try {
-            val file = File(path, fileName)
-            if (file.exists()) {
-                LogUtils.d(TAG, "阅读恢复备份 $fileName 文件大小 ${file.length()}")
-                FileInputStream(file).use {
-                    return GSON.fromJsonArray<T>(it).getOrThrow().also { list ->
-                        LogUtils.d(TAG, "阅读恢复备份 $fileName 列表大小 ${list.size}")
-                    }
-                }
-            } else {
-                LogUtils.d(TAG, "阅读恢复备份 $fileName 文件不存在")
+        val file = File(path, fileName)
+        if (!file.exists()) return null
+        return file.inputStream().use { stream ->
+            GSON.fromJsonArray<T>(stream).getOrElse { error ->
+                throw IOException("无法解析备份条目 $fileName", error)
             }
-        } catch (e: Exception) {
-            AppLog.put("$fileName\n读取解析出错\n${e.localizedMessage}", e)
-            appCtx.toastOnUi("$fileName\n读取文件出错\n${e.localizedMessage}")
         }
-        return null
     }
 
     private fun restoreRuntimeSourceCaches(path: String, replace: Boolean) {

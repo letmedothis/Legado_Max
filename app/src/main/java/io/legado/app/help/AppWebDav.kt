@@ -25,7 +25,6 @@ import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.UrlUtil
-import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isJson
@@ -195,26 +194,10 @@ object AppWebDav {
      * @throws WebDavException 下载失败时抛出异常
      */
     @Throws(WebDavException::class)
-    suspend fun downloadAndUnzipBackup(name: String) {
-        val authorization = authorization ?: return
+    suspend fun downloadAndUnzipBackup(name: String): String {
+        val authorization = authorization ?: throw WebDavException("未配置 WebDAV")
         val webDav = WebDav(rootWebDavUrl + name, authorization)
-        webDav.downloadTo(Backup.zipFilePath, true)
-        val zipFile = File(Backup.zipFilePath)
-        val source = if (BackupCrypto.isEncrypted(zipFile)) {
-            val password = LocalConfig.password
-                ?: throw WebDavException("备份已加密，请先设置备份密码")
-            File("${Backup.zipFilePath}.dec").also { decrypted ->
-                BackupCrypto.decrypt(zipFile, decrypted, password)
-            }
-        } else {
-            zipFile
-        }
-        try {
-            FileUtils.delete(Backup.backupPath)
-            ZipUtils.unZipToPath(source, Backup.backupPath)
-        } finally {
-            if (source != zipFile) FileUtils.delete(source.absolutePath)
-        }
+        return Restore.stageArchive { webDav.downloadInputStream() }
     }
 
     /**
@@ -230,8 +213,12 @@ object AppWebDav {
      */
     @Throws(WebDavException::class)
     suspend fun restoreWebDav(name: String, policy: RestorePolicy = RestorePolicy.Merge) {
-        downloadAndUnzipBackup(name)
-        Restore.restoreLocked(Backup.backupPath, policy)
+        val staging = downloadAndUnzipBackup(name)
+        try {
+            Restore.restoreLocked(staging, policy)
+        } finally {
+            Restore.discardStaging(staging)
+        }
     }
 
     /**
