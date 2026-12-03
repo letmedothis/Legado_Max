@@ -24,6 +24,10 @@
 - [Github分支GEd520](https://github.com/GEd520/legados)
 - [Github分支Suml-1](https://github.com/Suml-1/Legado_Max)
 
+**2026/12/3**
+
+- fix(更新): 应用内检查更新改用本项目的 GitHub Releases，调试包不会出现在应用内更新列表
+
 **2026/11/23**
 
 - feat(阅读): 新增暖纸、雾蓝、竹影、黑白高对比和灰阶纸感五款内置主题，每款都有配套字体和昼夜配色

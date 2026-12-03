@@ -8,15 +8,21 @@
 
 | 文件 | 名称 | 触发 | 职责 |
 | --- | --- | --- | --- |
-| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug，按更新日志与渠道配置发布。 |
+| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug，由 `publish` 统一发布到 GitHub Releases。 |
 | `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。 |
 | `build-onlyDebug.yaml` | Build PR and Debug APKs | 目标为 `main` 的 PR 或手动运行 | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。 |
 | `web.yml` | Build Web | APK 工作流调用或手动运行 | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。 |
-| `release.yml` | Release Build 双包打包 | 选择 `main` 手动运行 | 调用相同质量检查和 Web 构建，打包 AppS、AppMax、AppLegacy 后按原发布渠道发布。 |
 
 主分支自动打包由一次 push 进入同一个 workflow。Web 构建是该运行的依赖，Web 和 Android 同时变化时也只执行一次自动 APK 矩阵。旧开发分支发布入口与上游跟踪任务已退役。
 
-GitHub Release 属于本仓库。Gitee 分发仅在本仓库配置 `GITEE_OWNER`、`GITEE_REPO` 和 `GITEE_TOKEN` 时启用。蓝奏云和 Telegram 继续由本仓库对应渠道的配置控制。
+用户下载入口为 [本仓库 GitHub Releases](https://github.com/letmedothis/Legado_Max/releases)。Actions 工件用于跨 job 交付 APK 和保留测试报告、混淆映射等诊断材料。发版前会核对三个 Release 变体各含三个 ABI，以及一个通用 Debug APK。
+
+## 版本编号
+
+- `prepare` 按 Actions 运行创建时间生成上海时区版本名 `3.YY.MMDDHHmm.<run_number>`，例如 `3.26.12031200.38`。这套编号用于 APK 文件名、Release 标题和 Git 标签。Debug 包的 Android `versionName` 保留现有 `debug` 后缀。
+- Android `versionCode` 采用 `300000000 + run_number`，高于迁移前的 `yyDDDHHmm` 版本码。同一发布的所有包共用同一版本码。保留唯一发布 workflow 与其运行序号；如需迁移 workflow，应先确定新版本码基线。
+- `main` 推送包含正式更新日志改动时发正式版，其余发预发布。手动从同一个 workflow 选择发布类型，默认预发布。正式标签为版本名，预发布标签加 `beta-`，都绑定构建提交。
+- 重跑复用原编号。已有同标签且提交、附件均匹配时跳过上传，未完成的同名草稿需要先核对。旧运行发现已有更新的发布标签时会停止发布。
 
 ## 发布说明（Release Notes）的组成
 
@@ -35,7 +41,7 @@ GitHub Release 属于本仓库。Gitee 分发仅在本仓库配置 `GITEE_OWNER`
 - **分组**：PR 记在 PR 作者名下，提交记在提交作者名下；`Co-authored-by` 尾注能映射到 GitHub 账号时补出协作贡献者，其提交标注「（协作）」。
 - **输出结构**：`### 🤝 本次发布的贡献者` → 汇总（PR 数 / 提交数 / 贡献者数 + 对比范围链接）→ `#### 📌 PR 一览` 表格（PR、标题、贡献者）→ `#### 👤 按贡献者查看`（每人列出其 PR 与提交记录）。
 - **降级**：任一 API 失败都只写一句提示，退出码仍为 0，绝不阻塞发版；生成结果同时写进 job 日志便于排查。
-- **落地渠道**：GitHub Release（正式 + 预发布）与 Gitee Release 的正文；Telegram 频道只推更新内容（单条消息有长度上限，不追加贡献者明细）。
+- **落地渠道**：本仓库的 GitHub Releases。正式版和预发布共用该页面。
 
 排查发布说明时，在对应提交的 Actions 日志中查看 `Generate Contributor Notes`。发布流程以 `github.repository` 和本次构建提交为输入，使用本仓库的 Release 与提交历史。
 
@@ -62,5 +68,5 @@ CI 里用到的检查工具分散在各 workflow 中，这里集中登记，方�
 ## 使用注意
 
 - workflow 文件以推送分支为准，本地改动后推到对应分支才会触发。
-- 涉及签名密钥的关键文件在 workflows 目录内，发布相关改动要核对 `release.yml` 与密钥引用。
+- 涉及签名的改动需核对 `app/build.gradle` 的签名配置，以及 `test.yml` 使用的构建变体。
 - 新加 workflow 后在本表登记，保持索引与实际文件一致（与 project-rules 维护约定一致）。

@@ -32,6 +32,8 @@
 
 ## 版本说明
 
+安装包统一在 [GitHub Releases](https://github.com/letmedothis/Legado_Max/releases) 下载。
+
 - **appLegacy版**：包名 `io.legado.app`，与原版相同，可覆盖更新
 - **appMax版**：包名 `io.legado.app.yuedu`，共存包名，不会覆盖原版
 - **appS版**：包名 `io.legado.app.yuedu.a`，另一个共存包名

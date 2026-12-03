@@ -37,6 +37,7 @@ enum class AppVariant {
 
 fun appVariantFromAssetName(name: String, preRelease: Boolean = false): AppVariant {
     return when {
+        name.contains("debug", ignoreCase = true) || name.contains("调试包") -> AppVariant.UNKNOWN
         name.contains("releaseS", ignoreCase = true) || name.contains("正式版") -> AppVariant.BETA_COEXIST
         name.contains("legacy", ignoreCase = true) || name.contains("兼容版") -> AppVariant.BETA_LEGACY
         name.contains("release", ignoreCase = true) || name.contains("测试版") -> AppVariant.BETA_RELEASE
@@ -97,6 +98,7 @@ data class GithubRelease(
         return assets
             .filter { it.isValid }
             .map { it.assetToAppReleaseInfo(isPreRelease, body) }
+            .filter { it.appVariant != AppVariant.UNKNOWN }
     }
 }
 @Keep
@@ -130,7 +132,9 @@ data class Asset(
     val url: String
 ) {
     val isValid: Boolean
-        get() = (contentType == "application/vnd.android.package-archive") && (state == "uploaded")
+        get() = name.endsWith(".apk", ignoreCase = true) && state == "uploaded" &&
+            (contentType == "application/vnd.android.package-archive" ||
+                contentType == "application/octet-stream")
 
     fun assetToAppReleaseInfo(preRelease: Boolean, note: String): AppReleaseInfo {
         val instant = Instant.parse(createdAt)

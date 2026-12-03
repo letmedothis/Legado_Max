@@ -70,7 +70,6 @@ jobs:
       - name: Configure version and signing
         shell: bash
         run: |
-          sed -i -E "s/^def version = .*/def version = \"${VERSION}\"/" app/build.gradle
           cp "$GITHUB_WORKSPACE/.github/workflows/legado.jks" "$GITHUB_WORKSPACE/app/legado.jks"
           {
             printf '%s\n' 'RELEASE_STORE_FILE=./legado.jks'
@@ -82,7 +81,7 @@ jobs:
       - name: Build ${{ matrix.type }} APK
         run: |
           chmod +x gradlew
-          ./gradlew assemble${{ matrix.variant }} --build-cache --parallel
+          ./gradlew assemble${{ matrix.variant }} -PlegadoVersionName="$VERSION" --build-cache --parallel
 
       - name: Rename APK assets
         shell: bash

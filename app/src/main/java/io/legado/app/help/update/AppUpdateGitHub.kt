@@ -17,6 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 @Suppress("unused")
 object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
 
+    private const val RELEASES_URL =
+        "https://api.github.com/repos/letmedothis/Legado_Max/releases?per_page=20"
+
     private val checkVariant: AppVariant
         get() = when (AppConfig.updateToVariant) {
             "official_version" -> AppVariant.OFFICIAL
@@ -27,11 +30,9 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
             else -> AppConst.appInfo.appVariant
         }
 
-    private suspend fun getLatestRelease(): List<AppReleaseInfo> {
-        // 更新源：Suml-1/Legado_Max 的 GitHub Releases（含预发布），按发布时间倒序，由下游按变体筛选最新
-        val lastReleaseUrl = "https://api.github.com/repos/Suml-1/Legado_Max/releases?per_page=20"
+    private suspend fun getReleases(): List<AppReleaseInfo> {
         val res = okHttpClient.newCallResponse {
-            url(lastReleaseUrl)
+            url(RELEASES_URL)
         }
         if (!res.isSuccessful) {
             throw NoStackTraceException("获取新版本出错(${res.code})")
@@ -52,7 +53,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
         scope: CoroutineScope,
     ): Coroutine<AppUpdate.UpdateInfo> {
         return Coroutine.async(scope) {
-            getLatestRelease()
+            getReleases()
                 .filter { it.appVariant == checkVariant }
                 .firstOrNull { it.isNewerThan(AppConst.appInfo.versionName) }
                 ?.let {
@@ -69,8 +70,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
 
     override fun getAllVariants(scope: CoroutineScope): Coroutine<List<AppUpdate.UpdateInfo>> {
         return Coroutine.async(scope) {
-            getAllReleases()
-                .sortedByDescending { it.createdAt }
+            getReleases()
                 .groupBy { it.appVariant }
                 .flatMap { (_, infos) ->
                     infos.firstOrNull()?.let {
@@ -85,24 +85,5 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
                     }.orEmpty()
                 }
         }.timeout(10000)
-    }
-
-    private suspend fun getAllReleases(): List<AppReleaseInfo> {
-        val latestReleaseUrl = "https://api.github.com/repos/Suml-1/Legado_Max/releases?per_page=20"
-        val res = okHttpClient.newCallResponse {
-            url(latestReleaseUrl)
-        }
-        if (!res.isSuccessful) {
-            throw NoStackTraceException("获取新版本出错(${res.code})")
-        }
-        val body = res.body.text()
-        if (body.isBlank()) {
-            throw NoStackTraceException("获取新版本出错")
-        }
-        return GSON.fromJsonArray<GithubRelease>(body)
-            .getOrElse {
-                throw NoStackTraceException("获取新版本出错 " + it.localizedMessage)
-            }
-            .flatMap { it.gitReleaseToAppReleaseInfo() }
     }
 }

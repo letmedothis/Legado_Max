@@ -78,7 +78,10 @@ static def releaseCode() {
 }
 
 def name = "legado"
-def version = "3." + releaseTime()
+def version = providers.gradleProperty("legadoVersionName").getOrElse("3." + releaseTime())
+def buildVersionCode = providers.gradleProperty("legadoVersionCode")
+        .map { it.toInteger() }
+        .getOrElse(releaseCode())
 def gitCommits = 0
 def bundledReleaseStoreFile = rootProject.file(".github/workflows/legado.jks")
 def resolvedReleaseStoreFile = project.findProperty("RELEASE_STORE_FILE") ? file(project.property("RELEASE_STORE_FILE")) : (bundledReleaseStoreFile.exists() ? bundledReleaseStoreFile : null)
@@ -120,7 +123,7 @@ android {
         applicationId  = "io.legado.app.yuedu"
         minSdk = 23
         targetSdk = 37
-        versionCode = releaseCode()
+        versionCode = buildVersionCode
         versionName = version
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         project.ext.set("archivesBaseName", name + "_" + version)
