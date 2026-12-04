@@ -21,7 +21,7 @@ object DatabaseMigrations {
             migration_35_36, migration_36_37, migration_37_38, migration_38_39,
             migration_39_40, migration_40_41, migration_41_42, migration_42_43,
             migration_95_96, migration_96_97, migration_97_98, migration_98_99,
-            migration_99_100, migration_101_102, migration_103_104
+            migration_99_100, migration_101_102, migration_103_104, migration_104_105
         )
     }
 
@@ -713,6 +713,70 @@ object DatabaseMigrations {
                 if (cursor.getString(nameIndex) == column) return@use true
             }
             false
+        }
+    }
+
+    private val migration_104_105 = object : Migration(104, 105) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `book_notes` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `bookUrl` TEXT NOT NULL,
+                    `bookName` TEXT NOT NULL,
+                    `bookAuthor` TEXT NOT NULL,
+                    `chapterIndex` INTEGER NOT NULL,
+                    `chapterPos` INTEGER NOT NULL,
+                    `chapterName` TEXT NOT NULL,
+                    `selectedText` TEXT NOT NULL,
+                    `content` TEXT NOT NULL,
+                    `tags` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_book_notes_bookName_bookAuthor` " +
+                    "ON `book_notes` (`bookName`, `bookAuthor`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_book_notes_bookUrl` ON `book_notes` (`bookUrl`)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `book_source_health` (
+                    `sourceUrl` TEXT NOT NULL,
+                    `sourceName` TEXT NOT NULL,
+                    `searchSuccessCount` INTEGER NOT NULL,
+                    `searchFailureCount` INTEGER NOT NULL,
+                    `searchTotalDuration` INTEGER NOT NULL,
+                    `searchLastAttemptTime` INTEGER NOT NULL,
+                    `searchLastFailure` TEXT,
+                    `infoSuccessCount` INTEGER NOT NULL,
+                    `infoFailureCount` INTEGER NOT NULL,
+                    `infoTotalDuration` INTEGER NOT NULL,
+                    `infoLastAttemptTime` INTEGER NOT NULL,
+                    `infoLastFailure` TEXT,
+                    `tocSuccessCount` INTEGER NOT NULL,
+                    `tocFailureCount` INTEGER NOT NULL,
+                    `tocTotalDuration` INTEGER NOT NULL,
+                    `tocLastAttemptTime` INTEGER NOT NULL,
+                    `tocLastFailure` TEXT,
+                    `contentSuccessCount` INTEGER NOT NULL,
+                    `contentFailureCount` INTEGER NOT NULL,
+                    `contentTotalDuration` INTEGER NOT NULL,
+                    `contentLastAttemptTime` INTEGER NOT NULL,
+                    `contentLastFailure` TEXT,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`sourceUrl`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_book_source_health_sourceName` " +
+                    "ON `book_source_health` (`sourceName`)"
+            )
         }
     }
 

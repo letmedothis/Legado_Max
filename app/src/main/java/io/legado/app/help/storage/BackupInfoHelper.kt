@@ -90,6 +90,7 @@ object BackupInfoHelper {
         CoverGalleryRepository.backupDirName to "封面图集",
         "bookshelf.json" to "书架书籍",
         "bookmark.json" to "书签",
+        "bookNote.json" to "批注笔记",
         "bookGroup.json" to "书籍分组",
         "bookSource.json" to "书源",
         "rssSources.json" to "订阅源",
@@ -170,6 +171,7 @@ object BackupInfoHelper {
         val dbItems = listOf(
             DbItemDef("bookshelf.json", { appDb.bookDao.allBookCount }, 600L),
             DbItemDef("bookmark.json", { appDb.bookmarkDao.count }, 300L),
+            DbItemDef("bookNote.json", { appDb.bookNoteDao.count }, 500L),
             DbItemDef("bookGroup.json", { appDb.bookGroupDao.count }, 200L),
             DbItemDef("bookSource.json", { appDb.bookSourceDao.allCount() }, 800L),
             DbItemDef("rssSources.json", { appDb.rssSourceDao.size }, 500L),
@@ -420,6 +422,7 @@ object BackupInfoHelper {
         return when (key) {
             "bookshelf" -> appDb.bookDao.allBookCount
             "bookmark" -> appDb.bookmarkDao.count
+            "bookNote" -> appDb.bookNoteDao.count
             "bookGroup" -> appDb.bookGroupDao.count
             "bookSource" -> appDb.bookSourceDao.allCount()
             "rssSources" -> appDb.rssSourceDao.size

@@ -70,6 +70,7 @@ fun ReadRecordScreen(
     viewModel: ReadRecordViewModel = viewModel(),
     onBackClick: () -> Unit,
     onBookClick: (String, String) -> Unit,
+    onWeeklyReportClick: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -274,6 +275,9 @@ fun ReadRecordScreen(
                         }
                         IconButton(onClick = { showCalendar = true }) {
                             Icon(Icons.Default.CalendarMonth, contentDescription = stringResource(R.string.rr_calendar))
+                        }
+                        IconButton(onClick = onWeeklyReportClick) {
+                            Icon(Icons.Default.Assessment, contentDescription = stringResource(R.string.weekly_report_title))
                         }
                         IconButton(onClick = {
                             viewModel.setDisplayMode(

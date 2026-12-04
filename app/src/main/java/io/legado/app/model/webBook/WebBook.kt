@@ -1,11 +1,14 @@
 package io.legado.app.model.webBook
 
 import io.legado.app.constant.AppLog
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.SourceHealthRecorder
+import io.legado.app.data.repository.SourceHealthRepository
 import io.legado.app.data.repository.debug.FlowLogRecorder
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.addType
@@ -14,6 +17,7 @@ import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.http.StrResponse
 import io.legado.app.help.source.exploreInfoMapList
 import io.legado.app.help.source.getBookType
+import io.legado.app.domain.model.SourceHealthStage
 import io.legado.app.model.Debug
 import io.legado.app.model.jsSource.JsSourceBook
 import io.legado.app.model.jsSource.isJsSource
@@ -22,6 +26,7 @@ import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setToastRuleType
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.RuleData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +60,10 @@ import kotlin.coroutines.CoroutineContext
  */
 @Suppress("MemberVisibilityCanBePrivate")
 object WebBook {
+
+    private val sourceHealthRecorder by lazy {
+        SourceHealthRecorder(SourceHealthRepository(appDb.bookSourceHealthDao))
+    }
 
     /**
      * 搜索书籍（异步回调方式）
@@ -97,6 +106,22 @@ object WebBook {
      * @throws NoStackTraceException 当搜索URL为空时抛出
      */
     suspend fun searchBookAwait(
+        bookSource: BookSource,
+        key: String,
+        page: Int? = 1,
+        filter: ((name: String, author: String, kind: String?) -> Boolean)? = null,
+        shouldBreak: ((size: Int) -> Boolean)? = null
+    ): ArrayList<SearchBook> {
+        return sourceHealthRecorder.record(
+            bookSource.bookSourceUrl,
+            bookSource.bookSourceName,
+            SourceHealthStage.SEARCH,
+        ) {
+            searchBookAwaitInternal(bookSource, key, page, filter, shouldBreak)
+        }
+    }
+
+    private suspend fun searchBookAwaitInternal(
         bookSource: BookSource,
         key: String,
         page: Int? = 1,
@@ -293,6 +318,20 @@ object WebBook {
         book: Book,
         canReName: Boolean = true,
     ): Book {
+        return sourceHealthRecorder.record(
+            bookSource.bookSourceUrl,
+            bookSource.bookSourceName,
+            SourceHealthStage.INFO,
+        ) {
+            getBookInfoAwaitInternal(bookSource, book, canReName)
+        }
+    }
+
+    private suspend fun getBookInfoAwaitInternal(
+        bookSource: BookSource,
+        book: Book,
+        canReName: Boolean = true,
+    ): Book {
         FlowLogRecorder.setOperation(bookSource.bookSourceUrl, "详情")
         if (bookSource.isJsSource()) {
             return JsSourceBook.getBookInfoAwait(bookSource, book, canReName)
@@ -425,6 +464,29 @@ object WebBook {
         runPerJs: Boolean = false,
         isFromBookInfo : Boolean = false
     ): Result<List<BookChapter>> {
+        return try {
+            Result.success(
+                sourceHealthRecorder.record(
+                    bookSource.bookSourceUrl,
+                    bookSource.bookSourceName,
+                    SourceHealthStage.TOC,
+                ) {
+                    getChapterListAwaitInternal(bookSource, book, runPerJs, isFromBookInfo).getOrThrow()
+                }
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            Result.failure(throwable)
+        }
+    }
+
+    private suspend fun getChapterListAwaitInternal(
+        bookSource: BookSource,
+        book: Book,
+        runPerJs: Boolean = false,
+        isFromBookInfo : Boolean = false
+    ): Result<List<BookChapter>> {
         FlowLogRecorder.setOperation(bookSource.bookSourceUrl, "目录")
         if (bookSource.isJsSource()) {
             return JsSourceBook.getChapterListAwait(bookSource, book)
@@ -509,6 +571,21 @@ object WebBook {
      * @return Flow<PartialChapterList> 逐页发射的目录加载结果
      */
     suspend fun getChapterListFlow(
+        bookSource: BookSource,
+        book: Book,
+        runPerJs: Boolean = false,
+        isFromBookInfo: Boolean = false
+    ): Flow<PartialChapterList> {
+        return sourceHealthRecorder.recordFlow(
+            bookSource.bookSourceUrl,
+            bookSource.bookSourceName,
+            SourceHealthStage.TOC,
+        ) {
+            getChapterListFlowInternal(bookSource, book, runPerJs, isFromBookInfo)
+        }
+    }
+
+    private suspend fun getChapterListFlowInternal(
         bookSource: BookSource,
         book: Book,
         runPerJs: Boolean = false,
@@ -661,6 +738,22 @@ object WebBook {
      * @throws ContentEmptyException 当正文为空时抛出
      */
     suspend fun getContentAwait(
+        bookSource: BookSource,
+        book: Book,
+        bookChapter: BookChapter,
+        nextChapterUrl: String? = null,
+        needSave: Boolean = true
+    ): String {
+        return sourceHealthRecorder.record(
+            bookSource.bookSourceUrl,
+            bookSource.bookSourceName,
+            SourceHealthStage.CONTENT,
+        ) {
+            getContentAwaitInternal(bookSource, book, bookChapter, nextChapterUrl, needSave)
+        }
+    }
+
+    private suspend fun getContentAwaitInternal(
         bookSource: BookSource,
         book: Book,
         bookChapter: BookChapter,

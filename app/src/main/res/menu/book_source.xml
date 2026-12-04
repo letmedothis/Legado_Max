@@ -153,6 +153,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_source_health"
+        android:title="@string/source_health_menu"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_help"
         android:icon="@drawable/ic_help"
         android:title="@string/help"

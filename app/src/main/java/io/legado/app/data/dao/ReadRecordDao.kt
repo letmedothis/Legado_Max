@@ -154,6 +154,12 @@ interface ReadRecordDao {
     @Query("SELECT * FROM readRecordSession ORDER BY startTime DESC")
     fun getAllSessions(): Flow<List<ReadRecordSession>>
 
+    @Query(
+        "SELECT * FROM readRecordSession " +
+            "WHERE endTime >= :startTime AND startTime < :endTime ORDER BY startTime ASC"
+    )
+    fun getSessionsBetweenFlow(startTime: Long, endTime: Long): Flow<List<ReadRecordSession>>
+
     /**
      * 轻量级查询，仅返回会话总数，用作 Flow 触发器。
      * 用于替代直接 getAllSessions() 的 Flow，避免大数据量时 CursorWindow 溢出。

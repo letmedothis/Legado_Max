@@ -13,6 +13,7 @@
 | 替换     | R.id.menu_replace        | 替换文本内容       |
 | 复制     | R.id.menu_copy           | 复制到剪贴板       |
 | 书签     | R.id.menu_bookmark       | 添加书签           |
+| 笔记     | R.id.menu_note           | 添加批注笔记       |
 | 朗读     | R.id.menu_aloud          | 朗读选中文本       |
 | 字典     | R.id.menu_dict           | 查字典             |
 | 搜索内容 | R.id.menu_search_content | 在本地内容中搜索   |

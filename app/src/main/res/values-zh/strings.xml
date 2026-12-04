@@ -2810,4 +2810,66 @@
     <string name="auto_task_book_update_content_count">新章节：%1$d</string>
     <string name="read_theme_presets">内置主题</string>
     <string name="read_theme_presets_disable_shared_layout">选用主题会关闭共用布局</string>
+    <!-- 书源健康 -->
+    <string name="source_health_title">书源健康中心</string>
+    <string name="source_health_menu">书源健康中心</string>
+    <string name="source_health_empty">暂无书源健康记录</string>
+    <string name="source_health_search_hint">搜索书源名称或地址</string>
+    <string name="source_health_clear">清空统计</string>
+    <string name="source_health_clear_confirm">确定清空全部书源健康统计吗？此操作不可撤销。</string>
+    <string name="source_health_success_rate">成功率：%d%%</string>
+    <string name="source_health_total_requests">共 %d 次请求</string>
+    <string name="source_health_stage_rate">%1$d%% · %2$d 次</string>
+    <string name="source_health_stage_detail">平均 %1$s · 最近：%2$s · %3$s</string>
+    <string name="source_health_never">暂无</string>
+    <string name="source_health_stage_search">搜索</string>
+    <string name="source_health_stage_info">详情</string>
+    <string name="source_health_stage_toc">目录</string>
+    <string name="source_health_stage_content">正文</string>
+    <string name="source_health_failure_none">成功</string>
+    <string name="source_health_failure_network">网络</string>
+    <string name="source_health_failure_auth">登录/鉴权</string>
+    <string name="source_health_failure_rule">规则/脚本</string>
+    <string name="source_health_failure_empty">空结果</string>
+    <string name="source_health_failure_unknown">未知</string>
+    <string name="source_health_cleared">书源健康统计已清空</string>
+
+    <!-- 批注笔记 -->
+    <string name="note_menu">添加笔记</string>
+    <string name="note_new_title">新建笔记</string>
+    <string name="note_edit_title">编辑笔记</string>
+    <string name="note_save">保存</string>
+    <string name="note_content_hint">笔记内容</string>
+    <string name="note_tags_hint">标签，多个用逗号分隔</string>
+    <string name="note_all_title">批注笔记</string>
+    <string name="note_edit">编辑笔记</string>
+    <string name="note_search_hint">搜索笔记、原文、书籍或标签</string>
+    <string name="note_empty">暂无批注笔记</string>
+    <string name="note_export_md">导出 Markdown</string>
+    <string name="note_export_success">批注笔记已导出</string>
+    <string name="note_export_failed">导出批注笔记失败</string>
+    <string name="note_export_empty">暂无笔记可导出</string>
+
+    <!-- 阅读周报 -->
+    <string name="weekly_report_title">阅读周报</string>
+    <string name="weekly_report_previous_week">上一周</string>
+    <string name="weekly_report_next_week">下一周</string>
+    <string name="weekly_report_current_week">本周</string>
+    <string name="weekly_report_week_range">%1$s – %2$s</string>
+    <string name="weekly_report_daily_distribution">每日分布</string>
+    <string name="weekly_report_source_distribution">阅读来源</string>
+    <string name="weekly_report_time_slot_distribution">阅读时段</string>
+    <string name="weekly_report_empty">本周暂无阅读记录</string>
+    <string name="weekly_report_no_data">暂无数据</string>
+    <string name="weekly_report_days_value">%d 天</string>
+    <string name="weekly_report_books_value">%d 本</string>
+    <string name="weekly_report_words_value">%d 字</string>
+    <string name="weekly_report_source_text">文本</string>
+    <string name="weekly_report_source_manga">漫画</string>
+    <string name="weekly_report_source_audio">听书</string>
+    <string name="weekly_report_source_video">视频</string>
+    <string name="weekly_report_slot_night">深夜</string>
+    <string name="weekly_report_slot_morning">早晨</string>
+    <string name="weekly_report_slot_day">白天</string>
+    <string name="weekly_report_slot_evening">晚上</string>
 </resources>

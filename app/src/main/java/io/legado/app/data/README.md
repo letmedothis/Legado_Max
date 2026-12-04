@@ -6,6 +6,8 @@
 * \BookChapter 目录信息
 * \BookGroup 书籍分组
 * \Bookmark 书签
+* \BookNote 批注笔记
+* \BookSourceHealth 书源分阶段健康统计
 * \BookSource 书源
 * \Cookie http cookie
 * \ReplaceRule 替换规则

@@ -559,6 +559,9 @@ object Backup {
         if (selectedFiles.contains("bookmark.json")) {
             writeListToJson(appDb.bookmarkDao.all, "bookmark.json", backupPath, onProgress)
         }
+        if (selectedFiles.contains("bookNote.json")) {
+            writeListToJson(appDb.bookNoteDao.all, "bookNote.json", backupPath, onProgress)
+        }
         if (selectedFiles.contains("bookGroup.json")) {
             writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", backupPath, onProgress)
         }
@@ -1182,6 +1185,7 @@ object Backup {
             try {
                 writeListToJson(appDb.bookDao.all, "bookshelf.json", stagingPath, onProgress)
                 writeListToJson(appDb.bookmarkDao.all, "bookmark.json", stagingPath, onProgress)
+                writeListToJson(appDb.bookNoteDao.all, "bookNote.json", stagingPath, onProgress)
                 writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", stagingPath, onProgress)
                 writeListToJson(appDb.bookSourceDao.all, "bookSource.json", stagingPath, onProgress)
                 writeListToJson(appDb.rssSourceDao.all, "rssSources.json", stagingPath, onProgress)

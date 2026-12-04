@@ -5,6 +5,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.Bookmark
+import io.legado.app.data.entities.BookNote
 import io.legado.app.data.entities.DictRule
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.KeyboardAssist
@@ -287,6 +288,7 @@ object BackupFileValidator {
         when (fileName) {
             "bookshelf.json" -> validateEntityStructure<Book>(jsonText, listOf("name", "author"))
             "bookmark.json" -> validateEntityStructure<Bookmark>(jsonText, listOf("bookName", "chapterPos"))
+            "bookNote.json" -> validateEntityStructure<BookNote>(jsonText, listOf("bookName", "selectedText"))
             "bookGroup.json" -> validateEntityStructure<BookGroup>(jsonText, listOf("groupName"))
             "bookSource.json" -> validateEntityStructure<BookSource>(jsonText, listOf("bookSourceUrl", "bookSourceName"))
             "rssSources.json" -> validateEntityStructure<RssSource>(jsonText, listOf("sourceUrl", "sourceName"))

@@ -20,6 +20,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.Bookmark
+import io.legado.app.data.entities.BookNote
 import io.legado.app.data.entities.Cache
 import io.legado.app.data.entities.CoverGalleryGroup
 import io.legado.app.data.entities.CoverGalleryImage
@@ -406,6 +407,25 @@ object Restore {
             fileToListT<Bookmark>(plan.dir.path, "bookmark.json")?.let { list ->
                 if (plan.shouldReplace("bookmark.json")) appDb.bookmarkDao.deleteAll()
                 appDb.bookmarkDao.insert(*list.toTypedArray())
+            }
+        }
+
+        // 批注笔记
+        if (plan.has("bookNote.json")) {
+            progress("bookNote.json")
+            fileToListT<BookNote>(plan.dir.path, "bookNote.json")?.let { list ->
+                val replace = plan.shouldReplace("bookNote.json")
+                if (replace) appDb.bookNoteDao.deleteAll()
+                fun naturalKey(note: BookNote) =
+                    Triple(note.bookUrl, note.chapterIndex, note.chapterPos) to note.selectedText
+                val existingKeys = if (replace) {
+                    emptySet()
+                } else {
+                    appDb.bookNoteDao.all.map { naturalKey(it) }.toSet()
+                }
+                list.asSequence()
+                    .filterNot { naturalKey(it) in existingKeys }
+                    .forEach { appDb.bookNoteDao.insert(it.copy(id = 0)) }
             }
         }
 

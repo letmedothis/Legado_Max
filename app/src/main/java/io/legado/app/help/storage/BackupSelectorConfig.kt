@@ -46,6 +46,7 @@ object BackupSelectorConfig {
         BackupItem("bookshelf", "bookshelf.json", "书架", "数据库", "📚"),
         BackupItem("bookChapter", "bookChapter.json", "章节目录", "数据库", "📖"),
         BackupItem("bookmark", "bookmark.json", "书签", "数据库", "🔖"),
+        BackupItem("bookNote", "bookNote.json", "批注笔记", "数据库", "📝"),
         BackupItem("bookGroup", "bookGroup.json", "书籍分组", "数据库", "📁"),
         BackupItem("bookSource", "bookSource.json", "书源", "数据库", "📗"),
         BackupItem("rssSources", "rssSources.json", "订阅源", "数据库", "📰"),

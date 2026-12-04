@@ -6,6 +6,7 @@ import androidx.lifecycle.lifecycleScope
 import io.legado.app.base.BaseComposeActivity
 import io.legado.app.data.appDb
 import io.legado.app.ui.book.search.SearchActivity
+import io.legado.app.utils.startActivity
 import io.legado.app.utils.startActivityForBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -30,7 +31,8 @@ class ReadRecordActivity : BaseComposeActivity() {
                         startActivityForBook(book)
                     }
                 }
-            }
+            },
+            onWeeklyReportClick = { startActivity<WeeklyReportActivity>() },
         )
     }
 }
@@ -38,10 +40,12 @@ class ReadRecordActivity : BaseComposeActivity() {
 @Composable
 fun ReadRecordContent(
     onBackClick: () -> Unit,
-    onBookClick: (String, String) -> Unit
+    onBookClick: (String, String) -> Unit,
+    onWeeklyReportClick: () -> Unit = {},
 ) {
     ReadRecordScreen(
         onBackClick = onBackClick,
-        onBookClick = onBookClick
+        onBookClick = onBookClick,
+        onWeeklyReportClick = onWeeklyReportClick,
     )
 }

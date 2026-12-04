@@ -98,6 +98,33 @@ class MigrationTest {
             }
     }
 
+    @Test
+    @Throws(IOException::class)
+    fun migrate104To105CreatesNotesAndSourceHealth() {
+        helper.createDatabase(TEST_DB, 104).apply {
+            close()
+        }
+
+        Room.databaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            AppDatabase::class.java,
+            TEST_DB
+        ).addMigrations(*ALL_MIGRATIONS)
+            .build().apply {
+                openHelper.writableDatabase
+                openHelper.writableDatabase.execSQL(
+                    "INSERT INTO book_notes " +
+                        "(bookUrl, bookName, bookAuthor, chapterIndex, chapterPos, chapterName, selectedText, content, tags, createdAt, updatedAt) " +
+                        "VALUES ('url', 'Book', 'Author', 1, 10, 'Chapter', 'quote', 'note', 'tag', 1, 2)"
+                )
+                openHelper.writableDatabase.query("SELECT content FROM book_notes WHERE bookUrl = 'url'").use {
+                    assert(it.count == 1)
+                }
+                openHelper.writableDatabase.query("SELECT * FROM book_source_health LIMIT 1").close()
+                close()
+            }
+    }
+
     /**
      * 测试从版本 50 到最新版本的迁移（覆盖更多用户场景）
      */

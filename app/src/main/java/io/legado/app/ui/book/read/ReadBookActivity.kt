@@ -64,6 +64,7 @@ import io.legado.app.model.ReadBook
 import io.legado.app.model.analyzeRule.AnalyzeRule
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setChapter
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
+import io.legado.app.domain.model.BookNoteItem
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.model.localBook.EpubFile
@@ -80,6 +81,7 @@ import io.legado.app.ui.book.bookmark.BookmarkDialog
 import io.legado.app.ui.book.changesource.ChangeBookSourceDialog
 import io.legado.app.ui.book.changesource.ChangeChapterSourceDialog
 import io.legado.app.ui.book.info.BookInfoActivity
+import io.legado.app.ui.book.note.BookNoteEditorDialog
 import io.legado.app.ui.book.read.config.AutoReadDialog
 import io.legado.app.ui.book.read.config.BgTextConfigDialog.Companion.BG_COLOR
 import io.legado.app.ui.book.read.config.BgTextConfigDialog.Companion.TEXT_ACCENT_COLOR
@@ -1110,6 +1112,11 @@ class ReadBookActivity :
                 return true
             }
 
+            R.id.menu_note -> {
+                showNoteEditor()
+                return true
+            }
+
             R.id.menu_replace -> {
                 val scopes = arrayListOf<String>()
                 ReadBook.book?.name?.let {
@@ -1161,6 +1168,28 @@ class ReadBookActivity :
             }
         }
         return false
+    }
+
+    private fun showNoteEditor() {
+        val book = ReadBook.book ?: return
+        val bookmark = binding.readView.curPage.createBookmark() ?: return
+        val text = bookmark.bookText.trim()
+        if (text.isBlank()) return
+        val now = System.currentTimeMillis()
+        val note = BookNoteItem(
+            bookUrl = book.bookUrl,
+            bookName = book.name,
+            bookAuthor = book.author,
+            chapterIndex = bookmark.chapterIndex,
+            chapterPos = bookmark.chapterPos,
+            chapterName = bookmark.chapterName,
+            selectedText = text,
+            content = "",
+            tags = emptyList(),
+            createdAt = now,
+            updatedAt = now,
+        )
+        showDialogFragment(BookNoteEditorDialog.newInstance(note))
     }
 
     /**

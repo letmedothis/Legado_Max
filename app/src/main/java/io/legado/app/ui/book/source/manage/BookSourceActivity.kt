@@ -46,6 +46,7 @@ import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.source.debug.BookSourceDebugActivity
 import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.source.edit.BookSourceEditLauncher
+import io.legado.app.ui.book.source.health.SourceHealthActivity
 import io.legado.app.ui.browser.WebViewActivity
 import io.legado.app.ui.config.CheckSourceConfig
 import io.legado.app.ui.file.HandleFileContract
@@ -305,6 +306,10 @@ class BookSourceActivity :
 
             R.id.menu_content_query -> {
                 showDialogFragment(SourceContentSearchDialog())
+            }
+
+            R.id.menu_source_health -> {
+                startActivity<SourceHealthActivity>()
             }
         }
         if (item.groupId == R.id.source_group) {

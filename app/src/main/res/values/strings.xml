@@ -2826,4 +2826,66 @@ Night: %5$s / %6$s / %7$s / %8$s</string>
     <string name="auto_task_book_update_title">%1$s updated</string>
     <string name="auto_task_book_update_content">New chapters: %1$d  Latest: %2$s</string>
     <string name="auto_task_book_update_content_count">New chapters: %1$d</string>
+    <!-- Source Health -->
+    <string name="source_health_title">Source Health</string>
+    <string name="source_health_menu">Source health</string>
+    <string name="source_health_empty">No source health records yet</string>
+    <string name="source_health_search_hint">Search source name or URL</string>
+    <string name="source_health_clear">Clear statistics</string>
+    <string name="source_health_clear_confirm">Clear all source health statistics? This cannot be undone.</string>
+    <string name="source_health_success_rate">Success rate: %d%%</string>
+    <string name="source_health_total_requests">%d requests</string>
+    <string name="source_health_stage_rate">%1$d%% · %2$d requests</string>
+    <string name="source_health_stage_detail">Avg %1$s · Last: %2$s · %3$s</string>
+    <string name="source_health_never">Never</string>
+    <string name="source_health_stage_search">Search</string>
+    <string name="source_health_stage_info">Details</string>
+    <string name="source_health_stage_toc">Chapters</string>
+    <string name="source_health_stage_content">Content</string>
+    <string name="source_health_failure_none">Success</string>
+    <string name="source_health_failure_network">Network</string>
+    <string name="source_health_failure_auth">Login/Auth</string>
+    <string name="source_health_failure_rule">Rule/Script</string>
+    <string name="source_health_failure_empty">Empty result</string>
+    <string name="source_health_failure_unknown">Unknown</string>
+    <string name="source_health_cleared">Source health statistics cleared</string>
+
+    <!-- Book Notes -->
+    <string name="note_menu">Add Note</string>
+    <string name="note_new_title">New Note</string>
+    <string name="note_edit_title">Edit Note</string>
+    <string name="note_save">Save</string>
+    <string name="note_content_hint">Note</string>
+    <string name="note_tags_hint">Tags, separated by commas</string>
+    <string name="note_all_title">Book Notes</string>
+    <string name="note_edit">Edit note</string>
+    <string name="note_search_hint">Search notes, quotes, books, or tags</string>
+    <string name="note_empty">No notes yet</string>
+    <string name="note_export_md">Export Markdown</string>
+    <string name="note_export_success">Notes exported</string>
+    <string name="note_export_failed">Could not export notes</string>
+    <string name="note_export_empty">No notes to export</string>
+
+    <!-- Weekly Reading Report -->
+    <string name="weekly_report_title">Weekly Report</string>
+    <string name="weekly_report_previous_week">Previous week</string>
+    <string name="weekly_report_next_week">Next week</string>
+    <string name="weekly_report_current_week">Current week</string>
+    <string name="weekly_report_week_range">%1$s – %2$s</string>
+    <string name="weekly_report_daily_distribution">Daily distribution</string>
+    <string name="weekly_report_source_distribution">Reading sources</string>
+    <string name="weekly_report_time_slot_distribution">Reading periods</string>
+    <string name="weekly_report_empty">No reading activity this week</string>
+    <string name="weekly_report_no_data">No data</string>
+    <string name="weekly_report_days_value">%d days</string>
+    <string name="weekly_report_books_value">%d books</string>
+    <string name="weekly_report_words_value">%d words</string>
+    <string name="weekly_report_source_text">Text</string>
+    <string name="weekly_report_source_manga">Manga</string>
+    <string name="weekly_report_source_audio">Audiobook</string>
+    <string name="weekly_report_source_video">Video</string>
+    <string name="weekly_report_slot_night">Night</string>
+    <string name="weekly_report_slot_morning">Morning</string>
+    <string name="weekly_report_slot_day">Daytime</string>
+    <string name="weekly_report_slot_evening">Evening</string>
 </resources>

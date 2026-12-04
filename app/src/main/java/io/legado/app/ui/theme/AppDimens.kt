@@ -23,6 +23,12 @@ object AppDimens {
     /** 整页列表中卡片之间的纵向间距 */
     val cardSpacing: Dp = 12.dp
 
+    /** 周报分布条的高度 */
+    val weeklyBarHeight: Dp = 8.dp
+
+    /** 笔记编辑弹窗内容区的最大高度 */
+    val noteEditorMaxHeight: Dp = 480.dp
+
     // ── 内嵌 Tab 页（主界面书架 / 发现 / 我的）──
 
     /** Tab 页分组面板的左右外边距，比整页列表窄，让面板更贴近屏幕边缘 */
