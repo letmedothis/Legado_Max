@@ -5,7 +5,7 @@
 ## 开始任务前
 
 1. 完整阅读 [CLAUDE.md](./CLAUDE.md)，遵守其中的“核心规则”“Skill 的使用”和“AI 探索项目的方式”。
-2. 阅读 [docs/project-rules/README.md](./docs/project-rules/README.md)，再按改动领域读取其中标明的必读规范。
+2. 阅读 [docs/project-rules/README.md](./docs/project-rules/README.md) 和 [需求变更记录规范](./docs/project-rules/requirement-change-rules.md)，再按改动领域读取其他必读规范。
 3. 以源码为事实来源；文档与实现冲突时，以源码为准并同步修正文档或标注其已过时。
 4. 先确认当前分支和工作区状态，保留用户已有改动。本仓库默认在 `main` 上开发和提交。用户授权推送和发布后，以快进方式将本地 `main` 推送到 `origin/main`，由 GitHub Actions 检查、打包并自动发布正式版。用户要求使用分支或 PR 时按其要求操作。
 
