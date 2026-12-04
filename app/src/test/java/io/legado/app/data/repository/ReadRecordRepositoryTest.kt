@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -32,6 +33,75 @@ import java.time.ZoneId
  *   3. Fake 内 SimpleDateFormat 未指定 Locale，跨环境有理论格式差异风险。
  */
 class ReadRecordRepositoryTest {
+
+    @Test
+    fun timelinePageIncludesAllFragmentsOfItsLastDay() = runTest {
+        val dao = FakeReadRecordDao()
+        val repository = ReadRecordRepository(dao) { CURRENT_DEVICE_ID }
+        val start = LocalDateTime.of(2026, 5, 2, 8, 0)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val first = ReadRecordSession(id = 1, deviceId = CURRENT_DEVICE_ID, bookName = "Book",
+            startTime = start, endTime = start + 60_000L)
+        val second = first.copy(id = 2, startTime = start + 120_000L, endTime = start + 180_000L)
+        val sameTimestamp = second.copy(id = 4)
+        val audio = second.copy(id = 5, source = "AUDIO")
+        val earlierDay = first.copy(id = 3, startTime = start - 86_400_000L, endTime = start - 86_340_000L)
+        listOf(first, second, sameTimestamp, audio, earlierDay).forEach { dao.insertSession(it) }
+
+        val page = repository.loadSessionsPage("", null, null, 1, source = "TEXT")
+        val followingPage = repository.loadSessionsPage("", null, page.last().startTime, 1, source = "TEXT")
+
+        assertEquals(listOf(1L, 2L, 4L), repository.mergeCloseSessions(page).single().sessionIds)
+        assertEquals(listOf(3L), followingPage.map { it.id })
+    }
+
+    @Test
+    fun deletingTimelineGroupPreservesOtherSessionsAndLegacyTime() = runTest {
+        val dao = FakeReadRecordDao()
+        val repository = ReadRecordRepository(dao) { CURRENT_DEVICE_ID }
+        val start = LocalDateTime.of(2026, 5, 2, 8, 0)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val first = ReadRecordSession(id = 1, deviceId = CURRENT_DEVICE_ID, bookName = "Book",
+            startTime = start, endTime = start + 60_000L)
+        val second = first.copy(id = 2, startTime = start + 120_000L, endTime = start + 180_000L)
+        val other = first.copy(id = 3, startTime = start + 3_600_000L, endTime = start + 3_720_000L)
+        val nextDay = first.copy(id = 4, startTime = start + 86_400_000L, endTime = start + 86_460_000L)
+        listOf(first, second, other, nextDay).forEach { dao.insertSession(it) }
+        dao.insertDetail(ReadRecordDetail(deviceId = CURRENT_DEVICE_ID, bookName = "Book",
+            date = "2026-05-02", readTime = 300_000L, firstReadTime = start, lastReadTime = other.endTime))
+        dao.insert(ReadRecord(deviceId = CURRENT_DEVICE_ID, bookName = "Book",
+            readTime = 420_000L, lastRead = nextDay.endTime))
+
+        repository.editTimelineSessions(setOf(1L, 2L))
+        repository.editTimelineSessions(setOf(1L, 2L))
+
+        assertEquals(listOf(3L, 4L), dao.getAllSessionsList().map { it.id })
+        assertEquals(180_000L, dao.getDetail(CURRENT_DEVICE_ID, "Book", "", "2026-05-02")?.readTime)
+        assertEquals(300_000L, dao.getReadRecord(CURRENT_DEVICE_ID, "Book", "")?.readTime)
+    }
+
+    @Test
+    fun shorteningTimelineGroupDropsItsTailAndPreservesOtherBookHistory() = runTest {
+        val dao = FakeReadRecordDao()
+        val repository = ReadRecordRepository(dao) { CURRENT_DEVICE_ID }
+        val start = LocalDateTime.of(2026, 5, 2, 8, 0)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val first = ReadRecordSession(deviceId = CURRENT_DEVICE_ID, bookName = "Book",
+            startTime = start, endTime = start + 600_000L, words = 100)
+        repository.saveReadSession(first)
+        repository.saveReadSession(first.copy(startTime = start + 720_000L, endTime = start + 780_000L))
+        repository.saveReadSession(first.copy(startTime = start + 3_600_000L, endTime = start + 3_660_000L))
+        val before = dao.getAllSessionsList()
+
+        repository.editTimelineSessions(before.take(2).map { it.id }.toSet(), start + 300_000L)
+
+        assertEquals(
+            listOf(before.first().copy(endTime = start + 300_000L), before.last()),
+            dao.getAllSessionsList().sortedBy { it.startTime }
+        )
+        assertEquals(360_000L, dao.getDetail(CURRENT_DEVICE_ID, "Book", "", "2026-05-02")?.readTime)
+        assertEquals(360_000L, dao.getReadRecord(CURRENT_DEVICE_ID, "Book", "")?.readTime)
+    }
 
     @Test
     fun importAggregateOnlyBackupKeepsReadTime() = runBlocking {
@@ -123,6 +193,43 @@ class ReadRecordRepositoryTest {
             2_000L,
             dao.getReadRecord(CURRENT_DEVICE_ID, "Multi Source Book", "Author", "AUDIO")?.readTime,
         )
+    }
+
+    @Test
+    fun sameNameMergePreservesOtherSourcesAndMovesAllDays() = runTest {
+        val dao = FakeReadRecordDao()
+        val repository = ReadRecordRepository(dao) { CURRENT_DEVICE_ID }
+        val target = ReadRecord(CURRENT_DEVICE_ID, "Book", "Target", 1000L, 1000L)
+        val source = ReadRecord(CURRENT_DEVICE_ID, "Book", "Source", 2000L, 2000L)
+        val audio = source.copy(source = "AUDIO", readTime = 3000L)
+        dao.insert(target, source, audio)
+        for (date in listOf("2026-05-02", "2026-05-03")) {
+            dao.insertDetail(ReadRecordDetail(
+                deviceId = CURRENT_DEVICE_ID, bookName = "Book", bookAuthor = "Source",
+                date = date, readTime = 1000L
+            ))
+        }
+
+        val candidates = repository.getMergeCandidates(target)
+        repository.mergeReadRecordInto(target, candidates)
+
+        assertEquals(listOf(source), candidates)
+        assertEquals(listOf("2026-05-02", "2026-05-03"),
+            dao.getDetailsByBook(CURRENT_DEVICE_ID, "Book", "Target", "TEXT").map { it.date }.sorted())
+        assertEquals(3000L, dao.getReadRecord(CURRENT_DEVICE_ID, "Book", "Target", "TEXT")?.readTime)
+        assertEquals(audio, dao.getReadRecord(CURRENT_DEVICE_ID, "Book", "Source", "AUDIO"))
+    }
+
+    @Test
+    fun sameNameMergeDoesNotMergeAnOlderSnapshotOfTheTargetIntoItself() = runTest {
+        val dao = FakeReadRecordDao()
+        val repository = ReadRecordRepository(dao) { CURRENT_DEVICE_ID }
+        val record = ReadRecord(CURRENT_DEVICE_ID, "Book", "Author", 1000L, 1000L)
+        dao.insert(record)
+
+        repository.mergeReadRecordInto(record, listOf(record.copy(readTime = 500L)))
+
+        assertEquals(record, dao.getReadRecord(CURRENT_DEVICE_ID, "Book", "Author", "TEXT"))
     }
 
     @Test
@@ -814,6 +921,9 @@ class ReadRecordRepositoryTest {
             }.distinct()
         }
 
+        override suspend fun getSessionsByIds(ids: List<Long>): List<ReadRecordSession> =
+            sessions.filter { it.id in ids }
+
         override suspend fun deleteSessionsByIds(ids: List<Long>) {
             sessions.removeAll { it.id in ids }
         }
@@ -868,8 +978,11 @@ class ReadRecordRepositoryTest {
 
         // ==================== SQL 聚合查询实现 ====================
 
-        override fun getDailyStats(): Flow<List<DailyReadStat>> = flowOf(
-            details.groupBy { it.date }
+        override fun getDailyStats(query: String, source: String?): Flow<List<DailyReadStat>> = flowOf(
+            details.filter {
+                (query.isEmpty() || it.bookName.contains(query) || it.bookAuthor.contains(query)) &&
+                    (source == null || it.source == source)
+            }.groupBy { it.date }
                 .map { (date, grouped) ->
                     DailyReadStat(date, grouped.size, grouped.sumOf { it.readTime })
                 },
@@ -922,15 +1035,19 @@ class ReadRecordRepositoryTest {
             dateFilter: String?,
             beforeTimestamp: Long?,
             limit: Int,
+            source: String?,
+            beforeId: Long?,
         ): List<ReadRecordSession> {
             val sdf = java.text.SimpleDateFormat("yyyy-MM-dd")
             return sessions
                 .filter { s ->
                     (query.isEmpty() || s.bookName.contains(query) || s.bookAuthor.contains(query)) &&
                         (dateFilter == null || sdf.format(java.util.Date(s.startTime)) == dateFilter) &&
-                        (beforeTimestamp == null || s.startTime < beforeTimestamp)
+                        (beforeTimestamp == null || s.startTime < beforeTimestamp ||
+                            (s.startTime == beforeTimestamp && beforeId != null && s.id < beforeId)) &&
+                        (source == null || s.source == source)
                 }
-                .sortedByDescending { it.startTime }
+                .sortedWith(compareByDescending<ReadRecordSession> { it.startTime }.thenByDescending { it.id })
                 .take(limit)
                 .map { it.copy() }
         }

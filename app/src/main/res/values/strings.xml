@@ -2012,6 +2012,11 @@
     <!-- Read Record Screen -->
     <string name="rr_confirm_delete">Confirm Delete</string>
     <string name="rr_confirm_delete_msg">Are you sure you want to delete this reading record?</string>
+    <string name="rr_confirm_delete_sessions">Delete the selected time entries?</string>
+    <string name="rr_confirm_delete_books">Delete all reading history for the selected book entries?</string>
+    <string name="rr_trim_session">Shorten reading entry</string>
+    <string name="rr_trim_session_minutes">Minutes to keep from the start (%1$d–%2$d)</string>
+    <string name="rr_timeline_edit_failed">Could not update reading history. Please try again.</string>
     <string name="rr_dont_show_again">Don\'t show again</string>
     <string name="rr_merge_same_name">Merge Same Name Books</string>
     <string name="rr_no_merge_candidates">No merge candidates found</string>
@@ -2100,6 +2105,18 @@
     <string name="rr_heatmap_sat">Sat</string>
     <string name="rr_heatmap_sun">Sun</string>
     <string name="rr_heatmap_year_month">%1$d/%2$d</string>
+    <string name="rr_duration_show_days">Show days in total reading time</string>
+    <string name="rr_duration_days_format">%1$d d %2$d h %3$d min %4$d s</string>
+    <string name="rr_order_ascending">Sort ascending</string>
+    <string name="rr_order_descending">Sort descending</string>
+    <string name="rr_merge_history_scope">Merge the full histories of these same-name records from the same source into %1$s.</string>
+    <string name="rr_merge_this_device">This device</string>
+    <string name="rr_merge_other_device">Other device · %1$s</string>
+    <string name="rr_heatmap_year_view">Year view</string>
+    <string name="rr_heatmap_month_view">Month view</string>
+    <string name="rr_heatmap_prev_year">Previous year</string>
+    <string name="rr_heatmap_next_year">Next year</string>
+    <string name="rr_heatmap_year">%1$d</string>
     <string name="rr_heatmap_date_format">M/d E</string>
 
     <!-- Date Format -->

@@ -1919,6 +1919,11 @@
     <!-- Read Record Screen -->
     <string name="rr_confirm_delete">确认删除</string>
     <string name="rr_confirm_delete_msg">确定要删除这条阅读记录吗？</string>
+    <string name="rr_confirm_delete_sessions">确定删除选中的阅读时段吗？</string>
+    <string name="rr_confirm_delete_books">确定删除所选书籍条目的全部阅读历史吗？</string>
+    <string name="rr_trim_session">缩短阅读时段</string>
+    <string name="rr_trim_session_minutes">从时段开始保留的分钟数（%1$d–%2$d）</string>
+    <string name="rr_timeline_edit_failed">更新阅读记录失败，请重试。</string>
     <string name="rr_dont_show_again">不再提示</string>
     <string name="rr_merge_same_name">合并同名书籍</string>
     <string name="rr_no_merge_candidates">没有找到可以合并的记录</string>
@@ -2007,6 +2012,18 @@
     <string name="rr_heatmap_sat">六</string>
     <string name="rr_heatmap_sun">日</string>
     <string name="rr_heatmap_year_month">%1$d年%2$d月</string>
+    <string name="rr_duration_show_days">累计时长显示天数</string>
+    <string name="rr_duration_days_format">%1$d天%2$d小时%3$d分%4$d秒</string>
+    <string name="rr_order_ascending">切换为正序</string>
+    <string name="rr_order_descending">切换为倒序</string>
+    <string name="rr_merge_history_scope">将以下同名、同来源记录的全部阅读历史合并到「%1$s」。</string>
+    <string name="rr_merge_this_device">本机</string>
+    <string name="rr_merge_other_device">其他设备 · %1$s</string>
+    <string name="rr_heatmap_year_view">年视图</string>
+    <string name="rr_heatmap_month_view">月视图</string>
+    <string name="rr_heatmap_prev_year">上一年</string>
+    <string name="rr_heatmap_next_year">下一年</string>
+    <string name="rr_heatmap_year">%1$d年</string>
     <string name="rr_heatmap_date_format">M月d日 E</string>
 
     <!-- Date Format -->

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import androidx.compose.ui.platform.LocalContext
+import io.legado.app.ui.book.readRecord.buildReadingCalendarYear
 import io.legado.app.utils.formatReadDuration
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -83,11 +85,20 @@ fun HeatmapCalendarSection(
 ) {
     val context = LocalContext.current
     val today = LocalDate.now()
-    var currentYearMonth by remember { mutableStateOf(YearMonth.now()) }
+    val initialMonth = selectedDate?.let { YearMonth.from(it) } ?: YearMonth.now()
+    var year by rememberSaveable { mutableIntStateOf(initialMonth.year) }
+    var month by rememberSaveable { mutableIntStateOf(initialMonth.monthValue) }
+    var showYear by rememberSaveable { mutableStateOf(false) }
+    val currentYearMonth = YearMonth.of(year, month)
+    fun navigate(direction: Long) {
+        val next = if (showYear) currentYearMonth.plusYears(direction) else currentYearMonth.plusMonths(direction)
+        year = next.year
+        month = next.monthValue
+    }
     val timesStr = stringResource(R.string.rr_heatmap_times)
     val dayUnitStr = stringResource(R.string.rr_heatmap_day_unit)
-    val prevMonthStr = stringResource(R.string.rr_heatmap_prev_month)
-    val nextMonthStr = stringResource(R.string.rr_heatmap_next_month)
+    val prevMonthStr = stringResource(if (showYear) R.string.rr_heatmap_prev_year else R.string.rr_heatmap_prev_month)
+    val nextMonthStr = stringResource(if (showYear) R.string.rr_heatmap_next_year else R.string.rr_heatmap_next_month)
     val showByCountStr = stringResource(R.string.rr_heatmap_show_by_count)
     val showByDurationStr = stringResource(R.string.rr_heatmap_show_by_duration)
 
@@ -100,18 +111,13 @@ fun HeatmapCalendarSection(
         }
     }
 
-    val monthDays = remember(currentYearMonth) {
-        (1..currentYearMonth.lengthOfMonth()).map { currentYearMonth.atDay(it) }
+    val yearMonths = remember(year, dailyReadCounts, dailyReadTimes) {
+        buildReadingCalendarYear(year, dailyReadCounts, dailyReadTimes)
     }
-    val monthReadCount = remember(monthDays, dailyReadCounts) {
-        monthDays.sumOf { dailyReadCounts[it] ?: 0 }
-    }
-    val monthReadTime = remember(monthDays, dailyReadTimes) {
-        monthDays.sumOf { dailyReadTimes[it] ?: 0L }
-    }
-    val activeDays = remember(monthDays, dailyReadCounts, dailyReadTimes) {
-        monthDays.count { (dailyReadCounts[it] ?: 0) > 0 || (dailyReadTimes[it] ?: 0L) > 0L }
-    }
+    val visibleMonths = if (showYear) yearMonths else listOf(yearMonths[month - 1])
+    val readCount = visibleMonths.sumOf { it.count }
+    val readTime = visibleMonths.sumOf { it.duration }
+    val activeDays = visibleMonths.sumOf { it.activeDays }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -131,7 +137,7 @@ fun HeatmapCalendarSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
-                        onClick = { currentYearMonth = currentYearMonth.minusMonths(1) },
+                        onClick = { navigate(-1L) },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = prevMonthStr)
                     }
@@ -140,7 +146,11 @@ fun HeatmapCalendarSection(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = stringResource(R.string.rr_heatmap_year_month, currentYearMonth.year, currentYearMonth.monthValue),
+                            text = if (showYear) {
+                                stringResource(R.string.rr_heatmap_year, year)
+                            } else {
+                                stringResource(R.string.rr_heatmap_year_month, year, month)
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -152,7 +162,7 @@ fun HeatmapCalendarSection(
                     }
 
                     IconButton(
-                        onClick = { currentYearMonth = currentYearMonth.plusMonths(1) },
+                        onClick = { navigate(1L) },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = nextMonthStr)
                     }
@@ -164,12 +174,12 @@ fun HeatmapCalendarSection(
                 ) {
                     MonthStatPill(
                         label = stringResource(R.string.rr_heatmap_read),
-                        value = "$monthReadCount$timesStr",
+                        value = "$readCount$timesStr",
                         modifier = Modifier.weight(1f),
                     )
                     MonthStatPill(
                         label = stringResource(R.string.rr_heatmap_duration),
-                        value = formatReadDuration(context, monthReadTime),
+                        value = formatReadDuration(context, readTime),
                         modifier = Modifier.weight(1f),
                     )
                     MonthStatPill(
@@ -181,40 +191,54 @@ fun HeatmapCalendarSection(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            listOf(
-                stringResource(R.string.rr_heatmap_mon),
-                stringResource(R.string.rr_heatmap_tue),
-                stringResource(R.string.rr_heatmap_wed),
-                stringResource(R.string.rr_heatmap_thu),
-                stringResource(R.string.rr_heatmap_fri),
-                stringResource(R.string.rr_heatmap_sat),
-                stringResource(R.string.rr_heatmap_sun),
-            ).forEach { day ->
-                Text(
-                    text = day,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                )
-            }
+        TextButton(onClick = { showYear = !showYear }) {
+            Text(stringResource(if (showYear) R.string.rr_heatmap_month_view else R.string.rr_heatmap_year_view))
         }
+        if (showYear) {
+            ReadingYearCalendarGrid(
+                months = yearMonths,
+                mode = currentMode,
+                onMonthSelected = { selectedMonth ->
+                    month = selectedMonth
+                    showYear = false
+                },
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                listOf(
+                    stringResource(R.string.rr_heatmap_mon),
+                    stringResource(R.string.rr_heatmap_tue),
+                    stringResource(R.string.rr_heatmap_wed),
+                    stringResource(R.string.rr_heatmap_thu),
+                    stringResource(R.string.rr_heatmap_fri),
+                    stringResource(R.string.rr_heatmap_sat),
+                    stringResource(R.string.rr_heatmap_sun),
+                ).forEach { day ->
+                    Text(
+                        text = day,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
 
-        MonthCalendarGrid(
-            yearMonth = currentYearMonth,
-            dailyReadCounts = dailyReadCounts,
-            dailyReadTimes = dailyReadTimes,
-            mode = currentMode,
-            maxValue = maxValue,
-            selectedDate = selectedDate,
-            today = today,
-            onDateSelected = onDateSelected,
-        )
+            MonthCalendarGrid(
+                yearMonth = currentYearMonth,
+                dailyReadCounts = dailyReadCounts,
+                dailyReadTimes = dailyReadTimes,
+                mode = currentMode,
+                maxValue = maxValue,
+                selectedDate = selectedDate,
+                today = today,
+                onDateSelected = onDateSelected,
+            )
+        }
 
         HeatmapLegend()
 
@@ -503,7 +527,7 @@ private fun SelectedDateSummary(
 }
 
 @Composable
-private fun heatmapCellColor(
+internal fun heatmapCellColor(
     value: Int,
     maxValue: Int,
     isCurrentMonth: Boolean,
@@ -528,7 +552,7 @@ private fun heatmapCellColor(
 }
 
 @Composable
-private fun heatmapTextColor(
+internal fun heatmapTextColor(
     value: Int,
     maxValue: Int,
     isCurrentMonth: Boolean,

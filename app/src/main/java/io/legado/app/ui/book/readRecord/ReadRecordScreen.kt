@@ -31,11 +31,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.legado.app.R
 import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordDetail
-import io.legado.app.data.entities.readRecord.ReadRecordSession
+import io.legado.app.data.entities.readRecord.ReadRecordSessionDisplay
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.ui.book.readRecord.components.HeatmapCalendarBottomSheet
@@ -46,6 +50,7 @@ import io.legado.app.ui.theme.pageTopBarColors
 import io.legado.app.ui.widget.components.AppPageTopBar
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.navigationBarBottomInset
+import io.legado.app.ui.widget.components.swipe.SwipeAction
 import io.legado.app.ui.widget.components.swipe.SwipeActionContainer
 import io.legado.app.ui.widget.components.swipe.rememberSwipeDeleteAction
 import io.legado.app.utils.formatReadDuration
@@ -68,7 +73,7 @@ fun ReadRecordScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val displayMode by viewModel.displayMode.collectAsState()
     val sourceFilter by viewModel.sourceFilter.collectAsState()
     val enableReadRecord by viewModel.enableReadRecord.collectAsState()
@@ -80,34 +85,65 @@ fun ReadRecordScreen(
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val topBarColors = pageTopBarColors()
     val searchFieldColor = readRecordCardContainerColor()
+    val ascending = when (displayMode) {
+        DisplayMode.LATEST -> state.latestAscending
+        DisplayMode.READ_TIME -> state.durationAscending
+        else -> null
+    }
+    var pendingSortScroll by remember { mutableStateOf<Pair<DisplayMode, Boolean>?>(null) }
+    LaunchedEffect(displayMode, ascending, pendingSortScroll) {
+        if (pendingSortScroll == (displayMode to ascending)) {
+            listState.scrollToItem(0)
+            pendingSortScroll = null
+        }
+    }
 
+    var deleteMessage by remember { mutableIntStateOf(R.string.rr_confirm_delete_msg) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var skipDeleteConfirm by remember { mutableStateOf(false) }
 
-    var showMergeDialog by remember { mutableStateOf(false) }
-    var selectedRecord by remember { mutableStateOf<ReadRecord?>(null) }
     var showMergeAllDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val editErrorMessage = stringResource(R.string.rr_timeline_edit_failed)
+    LaunchedEffect(lifecycleOwner, viewModel, editErrorMessage) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.timelineEditErrors.collect { snackbarHostState.showSnackbar(editErrorMessage) }
+        }
+    }
+    state.timelineTrim?.let { target ->
+        TimelineTrimDialog(
+            target = target,
+            onDismiss = viewModel::closeTimelineTrim,
+            onConfirm = viewModel::trimTimelineSession,
+        )
+    }
 
     if (showDeleteConfirm && pendingDeleteAction != null) {
         AlertDialog(
             modifier = Modifier.eInkGrayscale(),
-            onDismissRequest = { showDeleteConfirm = false },
+            onDismissRequest = {
+                showDeleteConfirm = false
+                pendingDeleteAction = null
+            },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(R.string.rr_confirm_delete)) },
             text = {
                 Column {
-                    Text(stringResource(R.string.rr_confirm_delete_msg))
-                    Row(
-                        modifier = Modifier.padding(top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = skipDeleteConfirm,
-                            onCheckedChange = { skipDeleteConfirm = it },
-                        )
-                        Text(stringResource(R.string.rr_dont_show_again), modifier = Modifier.padding(start = 8.dp))
+                    Text(stringResource(deleteMessage))
+                    if (deleteMessage != R.string.rr_confirm_delete_books) {
+                        Row(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = skipDeleteConfirm,
+                                onCheckedChange = { skipDeleteConfirm = it },
+                            )
+                            Text(stringResource(R.string.rr_dont_show_again), modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
                 }
             },
@@ -131,44 +167,11 @@ fun ReadRecordScreen(
         )
     }
 
-    if (showMergeDialog && selectedRecord != null) {
-        val candidates = produceState(initialValue = emptyList<ReadRecord>()) {
-            value = viewModel.getMergeCandidates(selectedRecord!!)
-        }.value
-
-        AlertDialog(
-            modifier = Modifier.eInkGrayscale(),
-            onDismissRequest = { showMergeDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(stringResource(R.string.rr_merge_same_name)) },
-            text = {
-                if (candidates.isEmpty()) {
-                    Text(stringResource(R.string.rr_no_merge_candidates))
-                } else {
-                    Column {
-                        Text(stringResource(R.string.rr_select_merge_target, selectedRecord!!.bookName))
-                        candidates.forEach { record ->
-                            Text(
-                                text = "· ${record.bookName} - ${record.bookAuthor.ifBlank { stringResource(R.string.rr_unknown_author) }}",
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.mergeReadRecords(selectedRecord!!, candidates)
-                    showMergeDialog = false
-                }) {
-                    Text(stringResource(R.string.rr_merge), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMergeDialog = false }) {
-                    Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.onSurface)
-                }
-            },
+    state.sameNameMerge?.let { merge ->
+        SameNameMergeDialog(
+            merge = merge,
+            onDismiss = viewModel::closeSameNameMerge,
+            onConfirm = viewModel::confirmSameNameMerge,
         )
     }
 
@@ -229,12 +232,24 @@ fun ReadRecordScreen(
                         }
                     },
                     actions = {
+                        state.selectedRecords.singleOrNull()?.let { selection ->
+                            IconButton(onClick = { viewModel.openSameNameMerge(selection) }) {
+                                Icon(Icons.Default.MergeType, contentDescription = stringResource(R.string.rr_merge_same_name))
+                            }
+                        }
                         IconButton(onClick = { viewModel.selectAllRecords(displayMode) }) {
                             Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.select_all))
                         }
                         IconButton(onClick = {
                             if (state.selectedRecords.isNotEmpty()) {
-                                pendingDeleteAction = { viewModel.deleteSelectedRecords() }
+                                val selection = state.selectedRecords
+                                val selectionMode = displayMode
+                                pendingDeleteAction = { viewModel.deleteSelectedRecords(selection, selectionMode) }
+                                deleteMessage = if (displayMode == DisplayMode.TIMELINE) {
+                                    R.string.rr_confirm_delete_sessions
+                                } else {
+                                    R.string.rr_confirm_delete_books
+                                }
                                 showDeleteConfirm = true
                             }
                         }) {
@@ -289,6 +304,26 @@ fun ReadRecordScreen(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.rr_duration_show_days)) },
+                                    onClick = {
+                                        viewModel.toggleDurationDays()
+                                        showOverflowMenu = false
+                                    },
+                                    trailingIcon = { Checkbox(checked = state.showDurationDays, onCheckedChange = null) },
+                                )
+                                if (ascending != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(if (ascending) R.string.rr_order_descending else R.string.rr_order_ascending))
+                                        },
+                                        onClick = {
+                                            pendingSortScroll = displayMode to !ascending
+                                            viewModel.toggleRecordSort(displayMode)
+                                            showOverflowMenu = false
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("来源：${sourceFilter?.let(::readRecordSourceLabel) ?: "全部"}") },
                                     onClick = { viewModel.setSourceFilter(null); showOverflowMenu = false }
@@ -419,6 +454,7 @@ fun ReadRecordScreen(
                     item {
                         SummaryCard(
                             totalReadTime = state.totalReadTime,
+                            showDurationDays = state.showDurationDays,
                             todayReadTime = state.todayReadTime,
                             monthReadTime = state.monthReadTime,
                             readWords = state.readWords,
@@ -439,17 +475,23 @@ fun ReadRecordScreen(
                         viewModel = viewModel,
                         onBookClick = onBookClick,
                         onConfirmDelete = { action ->
-                            if (skipDeleteConfirm) {
+                            deleteMessage = when (displayMode) {
+                                DisplayMode.TIMELINE -> R.string.rr_confirm_delete_sessions
+                                DisplayMode.AGGREGATE -> R.string.rr_confirm_delete_msg
+                                DisplayMode.LATEST, DisplayMode.READ_TIME -> if (state.selectedDate == null) {
+                                    R.string.rr_confirm_delete_books
+                                } else {
+                                    R.string.rr_confirm_delete_msg
+                                }
+                            }
+                            if (skipDeleteConfirm && deleteMessage != R.string.rr_confirm_delete_books) {
                                 action()
                             } else {
                                 pendingDeleteAction = action
                                 showDeleteConfirm = true
                             }
                         },
-                        onMergeClick = { record ->
-                            selectedRecord = record
-                            showMergeDialog = true
-                        },
+                        onMergeClick = viewModel::openSameNameMerge,
                     )
                 }
             }
@@ -460,6 +502,7 @@ fun ReadRecordScreen(
                     displayMode == DisplayMode.TIMELINE &&
                         state.timelineHasMore &&
                         !state.timelineLoadingMore &&
+                        !state.isSelectionMode &&
                         listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index != null &&
                         listState.layoutInfo.visibleItemsInfo.lastOrNull()!!.index >=
                         listState.layoutInfo.totalItemsCount - 5
@@ -474,9 +517,10 @@ fun ReadRecordScreen(
     }
 
     if (showCalendar) {
+        val calendarStats by viewModel.calendarStats.collectAsStateWithLifecycle()
         HeatmapCalendarBottomSheet(
-            dailyReadCounts = state.dailyReadCounts,
-            dailyReadTimes = state.dailyReadTimes,
+            dailyReadCounts = calendarStats.counts,
+            dailyReadTimes = calendarStats.times,
             currentMode = heatmapMode,
             selectedDate = state.selectedDate,
             onDateSelected = { viewModel.setSelectedDate(it) },
@@ -626,27 +670,29 @@ private fun LazyListScope.RecordListContent(
                         ] ?: 0L,
                     )
                 }
-                sessions.forEachIndexed { index, session ->
+                sessions.forEachIndexed { index, display ->
+                    val session = display.session
                     item(key = "timeline_item_$date|${session.id}") {
                         TimelineSessionView(
-                            session = session,
+                            display = display,
                             isLast = index == sessions.size - 1,
                             viewModel = viewModel,
                             isSelectionMode = state.isSelectionMode,
-                            isSelected = viewModel.isSelected(session),
+                            isSelected = viewModel.isSelected(display),
                             onClick = {
                                 if (state.isSelectionMode) {
-                                    viewModel.toggleRecordSelection(session)
+                                    viewModel.toggleRecordSelection(display)
                                 } else {
                                     onBookClick(session.bookName, session.bookAuthor)
                                 }
                             },
                             onLongClick = {
                                 if (!state.isSelectionMode) {
-                                    viewModel.enterSelectionMode(session)
+                                    viewModel.enterSelectionMode(display)
                                 }
                             },
-                            onDelete = { onConfirmDelete { viewModel.deleteSession(session) } },
+                            onDelete = { onConfirmDelete { viewModel.deleteSession(display) } },
+                            onTrim = { viewModel.openTimelineTrim(display) },
                         )
                     }
                 }
@@ -719,11 +765,11 @@ private fun LazyListScope.RecordListContent(
     }
 }
 
-private fun detailRecordKey(date: String, detail: ReadRecordDetail): String = "agg_item_$date|${detail.deviceId}|${detail.bookName}|${detail.bookAuthor}"
+private fun detailRecordKey(date: String, detail: ReadRecordDetail): String = "agg_item_$date|${detail.deviceId}|${detail.bookName}|${detail.bookAuthor}|${detail.source}"
 
-private fun latestRecordKey(record: ReadRecord): String = "latest_${record.deviceId}|${record.bookName}|${record.bookAuthor}"
+private fun latestRecordKey(record: ReadRecord): String = "latest_${record.deviceId}|${record.bookName}|${record.bookAuthor}|${record.source}"
 
-private fun readTimeRecordKey(record: ReadRecord): String = "readtime_${record.deviceId}|${record.bookName}|${record.bookAuthor}"
+private fun readTimeRecordKey(record: ReadRecord): String = "readtime_${record.deviceId}|${record.bookName}|${record.bookAuthor}|${record.source}"
 
 @Composable
 private fun DateHeader(date: String, totalDuration: Long) {
@@ -798,7 +844,7 @@ private fun TimelineDateHeader(date: String, totalDuration: Long) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TimelineSessionView(
-    session: ReadRecordSession,
+    display: ReadRecordSessionDisplay,
     isLast: Boolean,
     viewModel: ReadRecordViewModel,
     isSelectionMode: Boolean,
@@ -806,14 +852,28 @@ private fun TimelineSessionView(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDelete: () -> Unit,
+    onTrim: () -> Unit,
 ) {
+    val session = display.session
     val context = LocalContext.current
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val startTime = timeFormat.format(Date(session.startTime))
+    val endTime = timeFormat.format(Date(session.endTime))
+    val timeRange = "$startTime–$endTime"
     val timelineAccentColor = readRecordTimelineAccentColor()
     val secondaryTextColor = readRecordSecondaryTextColor()
 
     val deleteAction = rememberSwipeDeleteAction(onDelete)
+    val trimAction = SwipeAction(
+        icon = { Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.rr_trim_session)) },
+        backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
+        onAction = onTrim,
+    )
+    val actions = if (session.endTime - session.startTime > 60_000L) {
+        listOf(deleteAction, trimAction)
+    } else {
+        listOf(deleteAction)
+    }
     var chapterTitle by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(session.bookName, session.bookAuthor) {
@@ -861,11 +921,11 @@ private fun TimelineSessionView(
             Spacer(modifier = Modifier.width(8.dp))
 
             Box(
-                modifier = Modifier.width(48.dp),
+                modifier = Modifier.width(76.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = startTime,
+                    text = timeRange,
                     style = MaterialTheme.typography.bodySmall,
                     color = secondaryTextColor,
                 )
@@ -917,7 +977,7 @@ private fun TimelineSessionView(
     } else {
         SwipeActionContainer(
             modifier = Modifier.fillMaxWidth(),
-            startActions = listOf(deleteAction),
+            startActions = actions,
         ) {
             Row(
                 modifier = Modifier
@@ -950,11 +1010,11 @@ private fun TimelineSessionView(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
-                    modifier = Modifier.width(48.dp),
+                    modifier = Modifier.width(76.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = startTime,
+                        text = timeRange,
                         style = MaterialTheme.typography.bodySmall,
                         color = secondaryTextColor,
                     )

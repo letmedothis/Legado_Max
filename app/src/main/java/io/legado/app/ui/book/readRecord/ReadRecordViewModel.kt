@@ -3,22 +3,26 @@ package io.legado.app.ui.book.readRecord
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.constant.AppConst
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.dao.DailyReadStat
 import io.legado.app.data.entities.readRecord.ReadRecord
 import io.legado.app.data.entities.readRecord.ReadRecordDetail
 import io.legado.app.data.entities.readRecord.ReadRecordSession
+import io.legado.app.data.entities.readRecord.ReadRecordSessionDisplay
 import io.legado.app.data.entities.readRecord.ReadRecordSource
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.help.config.AppConfig
 import io.legado.app.utils.getPrefInt
 import io.legado.app.utils.putPrefInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,17 +35,14 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.ZoneId
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import splitties.init.appCtx
 
@@ -49,7 +50,8 @@ data class RecordIdentity(
     val deviceId: String,
     val bookName: String,
     val bookAuthor: String,
-    val source: String
+    val source: String,
+    val sessionIds: List<Long> = emptyList(),
 )
 
 data class ReadRecordUiState(
@@ -67,7 +69,7 @@ data class ReadRecordUiState(
     val longestStreak: Int = 0,
     val todayBookCount: Int = 0,
     val groupedRecords: Map<String, List<ReadRecordDetail>> = emptyMap(),
-    val timelineRecords: Map<String, List<ReadRecordSession>> = emptyMap(),
+    val timelineRecords: Map<String, List<ReadRecordSessionDisplay>> = emptyMap(),
     val latestRecords: List<ReadRecord> = emptyList(),
     val readTimeRecords: List<ReadRecord> = emptyList(),
     val selectedDate: LocalDate? = null,
@@ -77,7 +79,25 @@ data class ReadRecordUiState(
     val isSelectionMode: Boolean = false,
     val selectedRecords: Set<RecordIdentity> = emptySet(),
     val timelineHasMore: Boolean = false,
-    val timelineLoadingMore: Boolean = false
+    val timelineLoadingMore: Boolean = false,
+    val timelineTrim: ReadRecordSessionDisplay? = null,
+    val sameNameMerge: SameNameMerge? = null,
+    val showDurationDays: Boolean = false,
+    val latestAscending: Boolean = false,
+    val durationAscending: Boolean = false,
+)
+
+data class ReadingCalendarStats(
+    val counts: Map<LocalDate, Int> = emptyMap(),
+    val times: Map<LocalDate, Long> = emptyMap(),
+)
+
+data class SameNameMerge(val target: ReadRecord, val candidates: List<ReadRecord>? = null)
+
+private data class ReadRecordDisplayOptions(
+    val showDurationDays: Boolean,
+    val latestAscending: Boolean,
+    val durationAscending: Boolean,
 )
 
 enum class DisplayMode {
@@ -129,9 +149,15 @@ class ReadRecordViewModel : ViewModel() {
     private val chapterTitleCache = ConcurrentHashMap<String, String?>()
     private val chapterCountCache = ConcurrentHashMap<String, Int>()
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply {
-        timeZone = TimeZone.getDefault()
-    }
+    private val displayOptions = MutableStateFlow(
+        ReadRecordDisplayOptions(
+            showDurationDays = appCtx.getPrefInt(PreferKey.readRecordDurationDays) != 0,
+            latestAscending = appCtx.getPrefInt(PreferKey.readRecordLatestAscending) != 0,
+            durationAscending = appCtx.getPrefInt(PreferKey.readRecordDurationAscending) != 0,
+        )
+    )
+    private val _sameNameMerge = MutableStateFlow<SameNameMerge?>(null)
+    private var mergeCandidatesJob: Job? = null
 
     private val _displayMode = MutableStateFlow(loadDisplayMode())
     val displayMode = _displayMode.asStateFlow()
@@ -144,17 +170,13 @@ class ReadRecordViewModel : ViewModel() {
     private val _isSelectionMode = MutableStateFlow(false)
     private val _selectedRecords = MutableStateFlow<Set<RecordIdentity>>(emptySet())
 
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (appCtx.getPrefInt(PreferKey.readRecordRepairVersion) < ReadRecordRepository.CURRENT_REPAIR_VERSION) {
-                repository.repairRecords { bookName ->
-                    bookRepository.getAuthorByBookName(bookName)
-                }
-                appCtx.putPrefInt(
-                    PreferKey.readRecordRepairVersion,
-                    ReadRecordRepository.CURRENT_REPAIR_VERSION
-                )
-            }
+    private val repairJob = viewModelScope.launch(Dispatchers.IO) {
+        if (appCtx.getPrefInt(PreferKey.readRecordRepairVersion) < ReadRecordRepository.CURRENT_REPAIR_VERSION) {
+            repository.repairRecords { bookName -> bookRepository.getAuthorByBookName(bookName) }
+            appCtx.putPrefInt(
+                PreferKey.readRecordRepairVersion,
+                ReadRecordRepository.CURRENT_REPAIR_VERSION
+            )
         }
     }
 
@@ -181,6 +203,18 @@ class ReadRecordViewModel : ViewModel() {
     ) { total, daily, todayTime, todayCount ->
         StatsData(total, daily, todayTime, todayCount, 0L, emptyMap())
     }
+
+    val calendarStats = combine(_searchKey, _sourceFilter) { query, source -> query to source }
+        .flatMapLatest { (query, source) -> repository.getDailyStats(query, source) }
+        .map { days ->
+            val byDate = days.associateBy { LocalDate.parse(it.date, DateTimeFormatter.ISO_LOCAL_DATE) }
+            ReadingCalendarStats(
+                counts = byDate.mapValues { it.value.readCount },
+                times = byDate.mapValues { it.value.totalReadTime },
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), ReadingCalendarStats())
 
     /** 统计用详情流使用分页加载，避免一次性从 Room 读取超大 Cursor。 */
     private val statsDetailsFlow = filterState.flatMapLatest { filter ->
@@ -283,9 +317,9 @@ class ReadRecordViewModel : ViewModel() {
     private val timelinePageSize = 50
 
     /** 当前已加载的 timeline sessions（已合并+分组后的 Map） */
-    private val _timelineSessions = MutableStateFlow<Map<String, List<ReadRecordSession>>>(emptyMap())
-    /** 当前已加载的原始 sessions（用于增量追加） */
-    private val _timelineRawSessions = MutableStateFlow<List<ReadRecordSession>>(emptyList())
+    private val _timelineSessions = MutableStateFlow<Map<String, List<ReadRecordSessionDisplay>>>(emptyMap())
+    /** Last raw row of the oldest fully loaded day. Accessed on the main thread. */
+    private var timelineCursor: ReadRecordSession? = null
     /** 是否还有更多数据可加载 */
     private val _timelineHasMore = MutableStateFlow(false)
     /** 是否正在加载更多 */
@@ -293,63 +327,64 @@ class ReadRecordViewModel : ViewModel() {
 
     /** 用于取消上一次首屏加载的 Job */
     private var timelineReloadJob: Job? = null
+    private var timelineLoadMoreJob: Job? = null
+    private val timelineRevision = MutableStateFlow(0)
+    private val _timelineTrim = MutableStateFlow<ReadRecordSessionDisplay?>(null)
+    private val _timelineEditErrors = Channel<Unit>(Channel.CONFLATED)
+    val timelineEditErrors = _timelineEditErrors.receiveAsFlow()
 
     init {
         // 当 displayMode / 搜索 / 日期筛选 变化时，重置 timeline 分页并重新加载首屏
-        viewModelScope.launch(Dispatchers.IO) {
-            combine(_displayMode, filterState) { mode, filter -> mode to filter }
-                .collect { (mode, filter) ->
-                    if (mode == DisplayMode.TIMELINE) {
-                        timelineReloadJob?.cancel()
-                        timelineReloadJob = launch(Dispatchers.IO) {
+        viewModelScope.launch {
+            combine(_displayMode, filterState, timelineRevision) { mode, filter, revision ->
+                Triple(mode, filter, revision)
+            }.collect { (mode, filter) ->
+                timelineReloadJob?.cancel()
+                timelineLoadMoreJob?.cancel()
+                if (mode == DisplayMode.TIMELINE) {
+                    timelineReloadJob = launch {
                         loadTimelineFirstPage(filter.query, filter.dateStr, filter.source)
-                        }
                     }
                 }
+            }
         }
     }
 
     private suspend fun loadTimelineFirstPage(query: String, dateFilter: String?, source: String?) {
         _timelineLoadingMore.value = true
-        val sessions = withContext(Dispatchers.IO) {
-            repository.loadSessionsPage(query, dateFilter, null, timelinePageSize)
+        // Legacy repair can rewrite session IDs. Wait before exposing any editable rows.
+        repairJob.join()
+        val (sessions, groups) = withContext(Dispatchers.IO) {
+            val page = repository.loadSessionsPage(query, dateFilter, null, timelinePageSize, source)
+            page to buildTimelineMap(page)
         }
-        val filtered = sessions.filter { source == null || it.source == source }
-        _timelineRawSessions.value = filtered
-        _timelineSessions.value = buildTimelineMap(filtered)
+        timelineCursor = sessions.lastOrNull()
+        _timelineSessions.value = groups
         _timelineHasMore.value = sessions.size >= timelinePageSize
         _timelineLoadingMore.value = false
         // 批量预取章节标题和封面路径
-        prefetchMetadata(filtered)
+        prefetchMetadata(sessions)
     }
 
     fun loadMoreTimelineSessions() {
         if (_timelineLoadingMore.value || !_timelineHasMore.value) return
         if (_displayMode.value != DisplayMode.TIMELINE) return
-        val currentRaw = _timelineRawSessions.value
-        if (currentRaw.isEmpty()) return
-        val lastSession = currentRaw.last()
+        val lastSession = timelineCursor ?: return
         val query = _searchKey.value
         val dateStr = _selectedDate.value?.format(DateTimeFormatter.ISO_LOCAL_DATE)
         val source = _sourceFilter.value
-        viewModelScope.launch(Dispatchers.IO) {
-            _timelineLoadingMore.value = true
-            val moreSessions = repository.loadSessionsPage(
-                query, dateStr, lastSession.startTime, timelinePageSize
-            )
-            if (moreSessions.isEmpty()) {
-                _timelineHasMore.value = false
-                _timelineLoadingMore.value = false
-                return@launch
+        _timelineLoadingMore.value = true
+        timelineLoadMoreJob = viewModelScope.launch {
+            val (moreSessions, groups) = withContext(Dispatchers.IO) {
+                val page = repository.loadSessionsPage(query, dateStr, lastSession.startTime, timelinePageSize, source)
+                page to buildTimelineMap(page)
             }
-            val filteredMore = moreSessions.filter { source == null || it.source == source }
-            val combinedRaw = currentRaw + filteredMore
-            _timelineRawSessions.value = combinedRaw
-            _timelineSessions.value = buildTimelineMap(combinedRaw)
+            timelineCursor = moreSessions.lastOrNull()
+            _timelineSessions.value += groups
             _timelineHasMore.value = moreSessions.size >= timelinePageSize
             _timelineLoadingMore.value = false
             // 批量预取新增 sessions 的元数据
-            prefetchMetadata(filteredMore)
+            prefetchMetadata(moreSessions)
         }
     }
 
@@ -380,25 +415,31 @@ class ReadRecordViewModel : ViewModel() {
 
     /** Timeline + 选择模式合并状态（用于 combine，避免超过 5 路合流） */
     private data class ExtraState(
-        val timelineRecords: Map<String, List<ReadRecordSession>>,
+        val timelineRecords: Map<String, List<ReadRecordSessionDisplay>>,
         val timelineHasMore: Boolean,
         val timelineLoadingMore: Boolean,
         val isSelectionMode: Boolean,
-        val selectedRecords: Set<RecordIdentity>
+        val selectedRecords: Set<RecordIdentity>,
+        val timelineTrim: ReadRecordSessionDisplay?,
+        val sameNameMerge: SameNameMerge?,
     )
+
+    private val editDialogs = combine(_timelineTrim, _sameNameMerge) { trim, merge -> trim to merge }
 
     private val extraState = combine(
         _timelineSessions,
         _timelineHasMore,
         _timelineLoadingMore,
-        selectionState
-    ) { sessions, hasMore, loadingMore, selection ->
+        selectionState,
+        editDialogs,
+    ) { sessions, hasMore, loadingMore, selection, dialogs ->
         val (isSel, selRecs) = selection
-        ExtraState(sessions, hasMore, loadingMore, isSel, selRecs)
+        val (trim, merge) = dialogs
+        ExtraState(sessions, hasMore, loadingMore, isSel, selRecs, trim, merge)
     }
 
-    private val extraAndCompletionState = combine(extraState, completionFlow) { extra, completion ->
-        extra to completion
+    private val extraAndCompletionState = combine(extraState, completionFlow, displayOptions) { extra, completion, options ->
+        Triple(extra, completion, options)
     }
 
     /**
@@ -411,7 +452,7 @@ class ReadRecordViewModel : ViewModel() {
         filterState,
         extraAndCompletionState
     ) { stats, records, modeData, filter, extraAndCompletion ->
-        val (extra, completion) = extraAndCompletion
+        val (extra, completion, options) = extraAndCompletion
         val selectedDate = filter.dateStr?.let { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }
 
         // AGGREGATE 模式：details 按 date 分组
@@ -463,8 +504,8 @@ class ReadRecordViewModel : ViewModel() {
             todayBookCount = stats.todayBookCount,
             groupedRecords = groupedRecords,
             timelineRecords = extra.timelineRecords,
-            latestRecords = records,
-            readTimeRecords = records.sortedByDescending { it.readTime },
+            latestRecords = sortReadingRecords(records, options.latestAscending, ReadRecord::lastRead),
+            readTimeRecords = sortReadingRecords(records, options.durationAscending, ReadRecord::readTime),
             selectedDate = selectedDate,
             searchKey = filter.query,
             dailyReadCounts = dailyReadCounts,
@@ -472,7 +513,12 @@ class ReadRecordViewModel : ViewModel() {
             isSelectionMode = extra.isSelectionMode,
             selectedRecords = extra.selectedRecords,
             timelineHasMore = extra.timelineHasMore,
-            timelineLoadingMore = extra.timelineLoadingMore
+            timelineLoadingMore = extra.timelineLoadingMore,
+            timelineTrim = extra.timelineTrim,
+            sameNameMerge = extra.sameNameMerge,
+            showDurationDays = options.showDurationDays,
+            latestAscending = options.latestAscending,
+            durationAscending = options.durationAscending,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -484,20 +530,45 @@ class ReadRecordViewModel : ViewModel() {
     /**
      * 构建时间线 Map：按日期分组 + 合并连续会话。
      */
-    private fun buildTimelineMap(sessions: List<ReadRecordSession>): Map<String, List<ReadRecordSession>> {
+    private fun buildTimelineMap(sessions: List<ReadRecordSession>): Map<String, List<ReadRecordSessionDisplay>> {
         return sessions
-            .groupBy { dateFormat.format(Date(it.startTime)) }
-            .mapValues { (_, daySessions) -> mergeContinuousSessions(daySessions).reversed() }
+            .groupBy { Instant.ofEpochMilli(it.startTime).atZone(ZoneId.systemDefault()).toLocalDate().toString() }
+            .mapValues { (_, daySessions) -> repository.mergeCloseSessions(daySessions).reversed() }
             .toSortedMap(compareByDescending { it })
     }
 
     fun setSearchKey(query: String) {
+        if (_displayMode.value == DisplayMode.TIMELINE) exitSelectionMode()
         _searchKey.value = query
     }
 
     fun setDisplayMode(mode: DisplayMode) {
+        exitSelectionMode()
         _displayMode.value = mode
         appCtx.putPrefInt(PreferKey.readRecordDisplayMode, mode.ordinal)
+    }
+
+    fun toggleDurationDays() {
+        val showDays = !displayOptions.value.showDurationDays
+        appCtx.putPrefInt(PreferKey.readRecordDurationDays, if (showDays) 1 else 0)
+        displayOptions.value = displayOptions.value.copy(showDurationDays = showDays)
+    }
+
+    fun toggleRecordSort(mode: DisplayMode) {
+        val options = displayOptions.value
+        when (mode) {
+            DisplayMode.LATEST -> {
+                val ascending = !options.latestAscending
+                appCtx.putPrefInt(PreferKey.readRecordLatestAscending, if (ascending) 1 else 0)
+                displayOptions.value = options.copy(latestAscending = ascending)
+            }
+            DisplayMode.READ_TIME -> {
+                val ascending = !options.durationAscending
+                appCtx.putPrefInt(PreferKey.readRecordDurationAscending, if (ascending) 1 else 0)
+                displayOptions.value = options.copy(durationAscending = ascending)
+            }
+            else -> Unit
+        }
     }
 
     fun setEnableReadRecord(enabled: Boolean) {
@@ -506,10 +577,12 @@ class ReadRecordViewModel : ViewModel() {
     }
 
     fun setSelectedDate(date: LocalDate?) {
+        if (_displayMode.value == DisplayMode.TIMELINE) exitSelectionMode()
         _selectedDate.value = date
     }
 
     fun setSourceFilter(source: String?) {
+        if (_displayMode.value == DisplayMode.TIMELINE) exitSelectionMode()
         _sourceFilter.value = source
     }
 
@@ -517,8 +590,39 @@ class ReadRecordViewModel : ViewModel() {
         viewModelScope.launch { repository.deleteDetail(detail) }
     }
 
-    fun deleteSession(session: ReadRecordSession) {
-        viewModelScope.launch { repository.deleteSession(session) }
+    fun deleteSession(session: ReadRecordSessionDisplay) {
+        editTimelineSessions(session.sessionIds.toSet())
+    }
+
+    fun openTimelineTrim(session: ReadRecordSessionDisplay) {
+        _timelineTrim.value = session
+    }
+
+    fun closeTimelineTrim() {
+        _timelineTrim.value = null
+    }
+
+    fun trimTimelineSession(minutes: Long) {
+        val target = _timelineTrim.value ?: return
+        val span = target.session.endTime - target.session.startTime
+        if (minutes !in 1L..((span - 1L) / 60_000L)) return
+        closeTimelineTrim()
+        editTimelineSessions(target.sessionIds.toSet(), target.session.startTime + minutes * 60_000L)
+    }
+
+    private fun editTimelineSessions(ids: Set<Long>, endTime: Long? = null) {
+        viewModelScope.launch {
+            try {
+                repository.editTimelineSessions(ids, endTime)
+                exitSelectionMode()
+                timelineRevision.value++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("更新阅读时间线失败", e)
+                _timelineEditErrors.trySend(Unit)
+            }
+        }
     }
 
     fun deleteReadRecord(record: ReadRecord) {
@@ -530,33 +634,6 @@ class ReadRecordViewModel : ViewModel() {
                 repository.deleteReadRecordByDate(record, selectedDate)
             }
         }
-    }
-
-    private fun mergeContinuousSessions(sessions: List<ReadRecordSession>): List<ReadRecordSession> {
-        if (sessions.isEmpty()) return emptyList()
-        val sortedSessions = sessions.sortedBy { it.startTime }
-        val mergedList = mutableListOf<ReadRecordSession>()
-        mergedList.add(sortedSessions.first().copy())
-
-        val gapLimit = 20 * 60 * 1000L
-
-        for (i in 1 until sortedSessions.size) {
-            val current = sortedSessions[i]
-            val last = mergedList.last()
-            if (current.bookName == last.bookName &&
-                current.bookAuthor == last.bookAuthor &&
-                (current.startTime - last.endTime) <= gapLimit
-            ) {
-                mergedList[mergedList.lastIndex] = last.copy(
-                    endTime = maxOf(last.endTime, current.endTime),
-                    // 章节名取最新碎片：连续阅读时碎片会不断合并，必须跟随最后读到的章节
-                    durChapterTitle = current.durChapterTitle.ifBlank { last.durChapterTitle }
-                )
-            } else {
-                mergedList.add(current.copy())
-            }
-        }
-        return mergedList
     }
 
     suspend fun getChapterTitle(bookName: String, bookAuthor: String, chapterIndexLong: Long): String? {
@@ -586,20 +663,65 @@ class ReadRecordViewModel : ViewModel() {
         return bookRepository.getConfiguredDefaultCover()
     }
 
-    suspend fun getMergeCandidates(targetRecord: ReadRecord): List<ReadRecord> {
-        return repository.getMergeCandidates(targetRecord)
+    fun openSameNameMerge(selection: RecordIdentity) {
+        openSameNameMerge(
+            ReadRecord(
+                deviceId = selection.deviceId,
+                bookName = selection.bookName,
+                bookAuthor = selection.bookAuthor,
+                source = selection.source,
+            )
+        )
     }
 
-    fun mergeReadRecords(targetRecord: ReadRecord, sourceRecords: List<ReadRecord>) {
-        if (sourceRecords.isEmpty()) return
+    fun openSameNameMerge(target: ReadRecord) {
+        mergeCandidatesJob?.cancel()
+        _sameNameMerge.value = SameNameMerge(target)
+        mergeCandidatesJob = viewModelScope.launch {
+            try {
+                repairJob.join()
+                val candidates = repository.getMergeCandidates(target)
+                _sameNameMerge.value = SameNameMerge(target, candidates)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _sameNameMerge.value = null
+                AppLog.put("查询同名阅读记录失败", e)
+                _timelineEditErrors.trySend(Unit)
+            }
+        }
+    }
+
+    fun closeSameNameMerge() {
+        mergeCandidatesJob?.cancel()
+        _sameNameMerge.value = null
+    }
+
+    fun confirmSameNameMerge() {
+        val merge = _sameNameMerge.value ?: return
+        val sources = merge.candidates.orEmpty()
+        if (sources.isEmpty()) return
+        closeSameNameMerge()
         viewModelScope.launch {
-            repository.mergeReadRecordInto(targetRecord, sourceRecords)
+            try {
+                repository.mergeReadRecordInto(merge.target, sources)
+                exitSelectionMode()
+                timelineRevision.value++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("合并同名阅读记录失败", e)
+                _timelineEditErrors.trySend(Unit)
+            }
         }
     }
 
     fun mergeAllSameNameRecords(onResult: (Int) -> Unit) {
         viewModelScope.launch {
-            onResult(repository.mergeAllSameNameRecords())
+            repairJob.join()
+            val count = repository.mergeAllSameNameRecords()
+            timelineRevision.value++
+            onResult(count)
         }
     }
 
@@ -613,9 +735,9 @@ class ReadRecordViewModel : ViewModel() {
         _selectedRecords.value = setOf(recordIdentity(detail.deviceId, detail.bookName, detail.bookAuthor, detail.source))
     }
 
-    fun enterSelectionMode(session: ReadRecordSession) {
+    fun enterSelectionMode(session: ReadRecordSessionDisplay) {
         _isSelectionMode.value = true
-        _selectedRecords.value = setOf(recordIdentity(session.deviceId, session.bookName, session.bookAuthor, session.source))
+        _selectedRecords.value = setOf(session.selectionIdentity())
     }
 
     fun exitSelectionMode() {
@@ -633,9 +755,8 @@ class ReadRecordViewModel : ViewModel() {
         toggleIdentitySelection(identity)
     }
 
-    fun toggleRecordSelection(session: ReadRecordSession) {
-        val identity = recordIdentity(session.deviceId, session.bookName, session.bookAuthor, session.source)
-        toggleIdentitySelection(identity)
+    fun toggleRecordSelection(session: ReadRecordSessionDisplay) {
+        toggleIdentitySelection(session.selectionIdentity())
     }
 
     private fun toggleIdentitySelection(identity: RecordIdentity) {
@@ -670,17 +791,20 @@ class ReadRecordViewModel : ViewModel() {
                 })
             }
             DisplayMode.TIMELINE -> {
-                allIdentities.addAll(uiState.value.timelineRecords.values.flatten().map { 
-                    recordIdentity(it.deviceId, it.bookName, it.bookAuthor, it.source)
-                })
+                allIdentities.addAll(uiState.value.timelineRecords.values.flatten().map { it.selectionIdentity() })
             }
         }
         _selectedRecords.value = allIdentities
     }
 
-    fun deleteSelectedRecords() {
+    fun deleteSelectedRecords(selection: Set<RecordIdentity>, mode: DisplayMode) {
+        if (mode == DisplayMode.TIMELINE) {
+            val sessionIds = selection.flatMap { it.sessionIds }.toSet()
+            if (sessionIds.isNotEmpty()) editTimelineSessions(sessionIds)
+            return
+        }
         viewModelScope.launch {
-            val selectedList = _selectedRecords.value.map { identity ->
+            val selectedList = selection.filter { it.sessionIds.isEmpty() }.map { identity ->
                 ReadRecord(
                     deviceId = identity.deviceId,
                     bookName = identity.bookName,
@@ -727,8 +851,11 @@ class ReadRecordViewModel : ViewModel() {
         return _selectedRecords.value.contains(recordIdentity(detail.deviceId, detail.bookName, detail.bookAuthor, detail.source))
     }
 
-    fun isSelected(session: ReadRecordSession): Boolean {
-        return _selectedRecords.value.contains(recordIdentity(session.deviceId, session.bookName, session.bookAuthor, session.source))
+    fun isSelected(session: ReadRecordSessionDisplay): Boolean =
+        session.selectionIdentity() in _selectedRecords.value
+
+    private fun ReadRecordSessionDisplay.selectionIdentity() = with(session) {
+        RecordIdentity(deviceId, bookName, bookAuthor, source, sessionIds)
     }
 
     private fun cacheKey(bookName: String, bookAuthor: String) = "$bookName|$bookAuthor"

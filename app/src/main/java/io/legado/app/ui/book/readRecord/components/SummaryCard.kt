@@ -27,11 +27,13 @@ import io.legado.app.R
 import io.legado.app.ui.book.readRecord.readRecordCardBorder
 import io.legado.app.ui.book.readRecord.readRecordSecondaryTextColor
 import io.legado.app.ui.book.readRecord.readRecordSummaryCardContainerColor
+import io.legado.app.ui.book.readRecord.splitReadingDuration
 import io.legado.app.utils.formatReadDuration
 
 @Composable
 fun SummaryCard(
     totalReadTime: Long,
+    showDurationDays: Boolean,
     todayReadTime: Long,
     monthReadTime: Long,
     readWords: Long,
@@ -85,7 +87,12 @@ fun SummaryCard(
             // ===== 主指标：累计时长是核心成就，大字独占一行，避免长数值在网格中折行 =====
             StatItem(
                 label = stringResource(R.string.rr_total_read_time_label),
-                value = formatDuration(context, totalReadTime),
+                value = if (showDurationDays) {
+                    val (days, hours, minutes, seconds) = splitReadingDuration(totalReadTime)
+                    stringResource(R.string.rr_duration_days_format, days, hours, minutes, seconds)
+                } else {
+                    formatDuration(context, totalReadTime)
+                },
                 valueStyle = MaterialTheme.typography.headlineMedium
             )
 
@@ -241,9 +248,7 @@ private fun StatItem(
 }
 
 /**
- * 时长格式化：x小时x分钟 / x小时 / x分钟 / x秒。
- * 小时不折算为天，累计阅读时长以总小时数展示（如 104小时30分钟），
- * 让「总时长」与「今日/本月时长」保持同一度量口径。
+ * 今日、本月及累计时长关闭天数显示时使用的紧凑格式，保留总小时数。
  */
 private fun formatDuration(context: android.content.Context, mss: Long): String {
     val totalSeconds = mss / 1000

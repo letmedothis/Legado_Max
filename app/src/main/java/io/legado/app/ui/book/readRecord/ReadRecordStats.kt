@@ -1,5 +1,50 @@
 package io.legado.app.ui.book.readRecord
 
+import io.legado.app.data.entities.readRecord.ReadRecord
+import java.time.LocalDate
+import java.time.YearMonth
+
+internal data class ReadingDurationParts(val days: Long, val hours: Long, val minutes: Long, val seconds: Long)
+
+internal fun splitReadingDuration(durationMillis: Long): ReadingDurationParts {
+    val seconds = durationMillis.coerceAtLeast(0L) / 1000L
+    return ReadingDurationParts(seconds / 86_400L, seconds / 3_600L % 24L, seconds / 60L % 60L, seconds % 60L)
+}
+
+internal fun sortReadingRecords(
+    records: List<ReadRecord>,
+    ascending: Boolean,
+    value: (ReadRecord) -> Long,
+): List<ReadRecord> {
+    val order = if (ascending) compareBy(value) else compareByDescending(value)
+    return records.sortedWith(
+        order.thenByDescending { it.lastRead }
+            .thenBy { it.bookName }.thenBy { it.bookAuthor }.thenBy { it.deviceId }.thenBy { it.source }
+    )
+}
+
+internal data class ReadingCalendarMonth(val count: Int, val duration: Long, val activeDays: Int)
+
+internal fun buildReadingCalendarYear(
+    year: Int,
+    dailyCounts: Map<LocalDate, Int>,
+    dailyTimes: Map<LocalDate, Long>,
+): List<ReadingCalendarMonth> = List(12) { index ->
+    val month = YearMonth.of(year, index + 1)
+    var count = 0
+    var duration = 0L
+    var activeDays = 0
+    for (day in 1..month.lengthOfMonth()) {
+        val date = month.atDay(day)
+        val dayCount = dailyCounts[date] ?: 0
+        val dayTime = dailyTimes[date] ?: 0L
+        count += dayCount
+        duration += dayTime
+        if (dayCount > 0 || dayTime > 0L) activeDays++
+    }
+    ReadingCalendarMonth(count, duration, activeDays)
+}
+
 /** 阅读时段，用于把连续的 24 小时归并成易读的统计维度。 */
 enum class ReadTimeSlot(val label: String) {
     NIGHT("深夜"),

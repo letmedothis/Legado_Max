@@ -12,6 +12,12 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ReadRecordDao {
 
+    /** Keeps session changes and their derived statistics in the same database transaction. */
+    @Transaction
+    suspend fun inTransaction(block: suspend () -> Unit) {
+        block()
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(vararg readRecord: ReadRecord)
 
@@ -176,14 +182,18 @@ interface ReadRecordDao {
         "SELECT * FROM readRecordSession " +
             "WHERE (:query = '' OR bookName LIKE '%' || :query || '%' OR bookAuthor LIKE '%' || :query || '%') " +
             "AND (:dateFilter IS NULL OR date(startTime / 1000, 'unixepoch', 'localtime') = :dateFilter) " +
-            "AND (:beforeTimestamp IS NULL OR startTime < :beforeTimestamp) " +
-            "ORDER BY startTime DESC LIMIT :limit"
+            "AND (:source IS NULL OR source = :source) " +
+            "AND (:beforeTimestamp IS NULL OR startTime < :beforeTimestamp " +
+            "OR (startTime = :beforeTimestamp AND id < :beforeId)) " +
+            "ORDER BY startTime DESC, id DESC LIMIT :limit"
     )
     suspend fun getFilteredSessionsBefore(
         query: String,
         dateFilter: String?,
         beforeTimestamp: Long?,
-        limit: Int
+        limit: Int,
+        source: String?,
+        beforeId: Long? = null
     ): List<ReadRecordSession>
 
     @Query("SELECT * FROM readRecordSession WHERE deviceId = :deviceId AND bookName = :bookName AND bookAuthor = :bookAuthor ORDER BY startTime DESC")
@@ -217,6 +227,9 @@ interface ReadRecordDao {
     @Query("DELETE FROM readRecordSession WHERE id IN (:ids)")
     suspend fun deleteSessionsByIds(ids: List<Long>)
 
+    @Query("SELECT * FROM readRecordSession WHERE id IN (:ids)")
+    suspend fun getSessionsByIds(ids: List<Long>): List<ReadRecordSession>
+
     @Query("DELETE FROM readRecordSession WHERE deviceId = :deviceId AND bookName = :bookName AND bookAuthor = :bookAuthor AND (:source IS NULL OR source = :source)")
     suspend fun deleteSessionsByBook(deviceId: String, bookName: String, bookAuthor: String, source: String? = null)
 
@@ -231,9 +244,11 @@ interface ReadRecordDao {
      */
     @Query(
         "SELECT date, COUNT(*) as readCount, SUM(readTime) as totalReadTime " +
-            "FROM readRecordDetail GROUP BY date"
+            "FROM readRecordDetail " +
+            "WHERE (:query = '' OR bookName LIKE '%' || :query || '%' OR bookAuthor LIKE '%' || :query || '%') " +
+            "AND (:source IS NULL OR source = :source) GROUP BY date"
     )
-    fun getDailyStats(): Flow<List<DailyReadStat>>
+    fun getDailyStats(query: String = "", source: String? = null): Flow<List<DailyReadStat>>
 
     /**
      * 指定日期的总阅读时间。

@@ -1,11 +1,57 @@
 package io.legado.app.model
 
 import io.legado.app.data.entities.readRecord.ReadRecordSource
+import io.legado.app.data.entities.readRecord.ReadRecordSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackReadSessionTrackerTest {
+
+    @Test
+    fun timedStopLeavesNoTimeBetweenBackgroundAudioAndTextReadingOfTheSameBook() {
+        val saved = mutableListOf<ReadRecordSession>()
+        val recorder = ReadSessionBuffer { saved.add(it) }
+        val tracker = PlaybackReadSessionTracker(
+            source = ReadRecordSource.AUDIO.name,
+            isEnabled = { true },
+            sessionProvider = { PlaybackReadSession("device", "book", "author", "chapter") },
+            sink = object : PlaybackReadSessionSink {
+                override fun start(session: PlaybackReadSession, now: Long) {
+                    recorder.onReadStart(session.deviceId, session.bookName, session.bookAuthor,
+                        session.chapterTitle, session.source, now)
+                }
+
+                override fun tick(session: PlaybackReadSession, now: Long) {
+                    recorder.onReadTick(session.deviceId, session.bookName, session.bookAuthor,
+                        session.chapterTitle, session.source, now = now)
+                }
+
+                override fun flush() = recorder.flush()
+            },
+        )
+        val start = 12 * 3_600_000L
+        val timedStop = start + 30 * 60_000L
+        val later = 18 * 3_600_000L
+        val end = later + 30 * 60_000L
+
+        tracker.start(start)
+        tracker.flush(timedStop)
+        tracker.flush(later)
+        recorder.onReadStart("device", "book", "author", "chapter", now = later)
+        for (minute in 5..30 step 5) {
+            recorder.onReadTick("device", "book", "author", "chapter", now = later + minute * 60_000L)
+        }
+        recorder.flush()
+
+        val audio = saved.filter { it.source == ReadRecordSource.AUDIO.name }
+        val text = saved.filter { it.source == ReadRecordSource.TEXT.name }
+        assertEquals(start, audio.minOf { it.startTime })
+        assertEquals(timedStop, audio.maxOf { it.endTime })
+        assertEquals(later, text.minOf { it.startTime })
+        assertEquals(end, text.maxOf { it.endTime })
+        assertEquals(60 * 60_000L, saved.sumOf { it.endTime - it.startTime })
+    }
 
     @Test
     fun startTickAndFlushUseAudioSourceAndCloseTheSession() {
