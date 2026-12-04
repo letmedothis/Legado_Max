@@ -42,9 +42,10 @@ class WeeklyReportViewModelTest {
         runCurrent()
         assertEquals(initial, gateway.lastWeek)
 
+        val countBeforeRetry = gateway.observeCount
         viewModel.retry()
         runCurrent()
-        assertEquals(2, gateway.observeCount)
+        assertEquals(countBeforeRetry + 1, gateway.observeCount)
     }
 
     private class FakeGateway : WeeklyReadingGateway {

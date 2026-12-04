@@ -40,11 +40,11 @@ class SourceHealthRecorder(
         }
     }
 
-    fun <T> recordFlow(
+    suspend fun <T> recordFlow(
         sourceUrl: String,
         sourceName: String,
         stage: SourceHealthStage,
-        block: () -> Flow<T>,
+        block: suspend () -> Flow<T>,
     ): Flow<T> {
         val startTime = clock()
         var emitted = false
