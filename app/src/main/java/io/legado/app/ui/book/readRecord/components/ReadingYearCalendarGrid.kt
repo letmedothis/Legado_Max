@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -22,7 +23,6 @@ import io.legado.app.ui.book.readRecord.ReadingCalendarMonth
 import io.legado.app.utils.formatReadDuration
 import java.time.Month
 import java.time.format.TextStyle
-import java.util.Locale
 
 @Composable
 internal fun ReadingYearCalendarGrid(
@@ -31,6 +31,7 @@ internal fun ReadingYearCalendarGrid(
     onMonthSelected: (Int) -> Unit,
 ) {
     val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
     val values = months.map {
         if (mode == HeatmapMode.COUNT) {
             it.count
@@ -64,7 +65,7 @@ internal fun ReadingYearCalendarGrid(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = Month.of(index + 1).getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                text = Month.of(index + 1).getDisplayName(TextStyle.SHORT, locale),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = textColor,
                             )
