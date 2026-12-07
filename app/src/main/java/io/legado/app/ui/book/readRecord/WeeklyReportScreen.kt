@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
@@ -34,7 +35,6 @@ import io.legado.app.ui.widget.components.AppPageTopBar
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.navigationBarBottomInset
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,7 +44,8 @@ fun WeeklyReportScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val weekStart by viewModel.weekStart.collectAsStateWithLifecycle()
-    val dateFormatter = DateTimeFormatter.ofPattern("MM/dd", Locale.getDefault())
+    val locale = LocalLocale.current.platformLocale
+    val dateFormatter = DateTimeFormatter.ofPattern("MM/dd", locale)
 
     AppScaffold(
         topBar = {
@@ -122,7 +123,7 @@ fun WeeklyReportScreen(
                                 rows = report.dailyDurations.entries.map { (date, duration) ->
                                     date.dayOfWeek.getDisplayName(
                                         java.time.format.TextStyle.SHORT,
-                                        Locale.getDefault(),
+                                        locale,
                                     ) to duration
                                 },
                             )

@@ -858,6 +858,12 @@ class ReadRecordRepositoryTest {
 
         override fun getAllSessions(): Flow<List<ReadRecordSession>> = flowOf(sessions.sortedByDescending { it.startTime }.map { it.copy() })
 
+        override fun getSessionsBetweenFlow(startTime: Long, endTime: Long): Flow<List<ReadRecordSession>> = flowOf(
+            sessions.filter { it.endTime >= startTime && it.startTime < endTime }
+                .sortedBy { it.startTime }
+                .map { it.copy() },
+        )
+
         override fun sessionsCountFlow(): Flow<Int> = flowOf(sessions.size)
 
         override suspend fun getSessionsPage(limit: Int, offset: Int): List<ReadRecordSession> = sessions.sortedByDescending { it.startTime }

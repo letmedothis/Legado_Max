@@ -77,5 +77,6 @@ class WeeklyReadingReportTest {
 
     private companion object {
         const val MINUTE = 60_000L
+        const val DAY = 24 * 60 * MINUTE
     }
 }
