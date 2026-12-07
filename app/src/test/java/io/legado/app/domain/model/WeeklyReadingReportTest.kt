@@ -29,7 +29,7 @@ class WeeklyReadingReportTest {
         assertEquals(90 * MINUTE, report.totalDurationMillis)
         assertEquals(90L, report.totalWords)
         assertEquals(1, report.activeDays)
-        assertEquals(60 * MINUTE, report.dailyDurations[monday])
+        assertEquals(90 * MINUTE, report.dailyDurations[monday])
         assertEquals(90 * MINUTE, report.timeSlotDurations[WeeklyTimeSlot.NIGHT])
     }
 
