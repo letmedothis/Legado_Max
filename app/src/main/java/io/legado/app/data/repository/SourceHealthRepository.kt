@@ -15,7 +15,7 @@ class SourceHealthRepository(
 ) : SourceHealthGateway {
 
     override fun observeAll(): Flow<List<SourceHealthItem>> =
-        dao.observeAll().map { items -> items.map(BookSourceHealth::toDomain) }
+        dao.observeAll().map { items -> items.map { it.toDomain() } }
 
     override suspend fun record(
         sourceUrl: String,

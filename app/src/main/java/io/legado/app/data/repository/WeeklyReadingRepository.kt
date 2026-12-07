@@ -19,7 +19,7 @@ class WeeklyReadingRepository(
         val startTime = weekStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val endTime = weekStart.plusDays(7).atStartOfDay(zoneId).toInstant().toEpochMilli()
         return dao.getSessionsBetweenFlow(startTime, endTime).map { sessions ->
-            WeeklyReadingReportBuilder.build(sessions.map(ReadRecordSession::toDomain), weekStart, zoneId)
+            WeeklyReadingReportBuilder.build(sessions.map { it.toDomain() }, weekStart, zoneId)
         }
     }
 

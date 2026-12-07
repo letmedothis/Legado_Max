@@ -13,13 +13,13 @@ class BookNoteRepository(
 ) : BookNoteGateway {
 
     override fun observeAll(): Flow<List<BookNoteItem>> =
-        dao.observeAll().map { notes -> notes.map(BookNote::toDomain) }
+        dao.observeAll().map { notes -> notes.map { it.toDomain() } }
 
     override fun observeByBook(bookName: String, bookAuthor: String): Flow<List<BookNoteItem>> =
-        dao.observeByBook(bookName, bookAuthor).map { notes -> notes.map(BookNote::toDomain) }
+        dao.observeByBook(bookName, bookAuthor).map { notes -> notes.map { it.toDomain() } }
 
     override fun search(query: String): Flow<List<BookNoteItem>> =
-        dao.search(query).map { notes -> notes.map(BookNote::toDomain) }
+        dao.search(query).map { notes -> notes.map { it.toDomain() } }
 
     override suspend fun getById(id: Long): BookNoteItem? = dao.getById(id)?.toDomain()
 
@@ -38,7 +38,7 @@ class BookNoteRepository(
     }
 
     override suspend fun delete(id: Long) {
-        dao.getById(id)?.let(dao::delete)
+        dao.getById(id)?.let { dao.delete(it) }
     }
 
     private fun BookNote.toDomain() = BookNoteItem(

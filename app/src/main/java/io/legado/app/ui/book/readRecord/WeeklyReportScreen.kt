@@ -9,10 +9,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ChevronLeft
-import androidx.compose.material.icons.automirrored.filled.ChevronRight
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import io.legado.app.ui.widget.components.navigationBarBottomInset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeeklyReportScreen(
     viewModel: WeeklyReportViewModel,
@@ -57,7 +59,7 @@ fun WeeklyReportScreen(
                 actions = {
                     IconButton(onClick = viewModel::showPreviousWeek) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ChevronLeft,
+                            Icons.Filled.ChevronLeft,
                             contentDescription = stringResource(R.string.weekly_report_previous_week),
                         )
                     }
@@ -69,7 +71,7 @@ fun WeeklyReportScreen(
                     }
                     IconButton(onClick = viewModel::showNextWeek) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ChevronRight,
+                            Icons.Filled.ChevronRight,
                             contentDescription = stringResource(R.string.weekly_report_next_week),
                         )
                     }
@@ -107,7 +109,7 @@ fun WeeklyReportScreen(
                             start = AppDimens.screenPadding,
                             end = AppDimens.screenPadding,
                             top = AppDimens.cardSpacing,
-                            bottom = AppDimens.screenPadding + navigationBarBottomInset(),
+                            bottom = AppDimens.screenPadding + navigationBarBottomInset,
                         ),
                         verticalArrangement = Arrangement.spacedBy(AppDimens.cardSpacing),
                     ) {

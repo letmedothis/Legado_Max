@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import io.legado.app.ui.widget.components.AppPageTopBar
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.navigationBarBottomInset
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourceHealthScreen(
     viewModel: SourceHealthViewModel,
@@ -94,7 +96,7 @@ fun SourceHealthScreen(
                             start = AppDimens.screenPadding,
                             end = AppDimens.screenPadding,
                             top = AppDimens.cardSpacing,
-                            bottom = AppDimens.screenPadding + navigationBarBottomInset(),
+                            bottom = AppDimens.screenPadding + navigationBarBottomInset,
                         ),
                         verticalArrangement = Arrangement.spacedBy(AppDimens.cardSpacing),
                     ) {
