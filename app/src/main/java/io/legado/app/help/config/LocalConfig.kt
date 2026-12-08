@@ -204,6 +204,24 @@ by appCtx.getSharedPreferences("local_plus", Context.MODE_PRIVATE) {
         }
 
     /**
+     * 最近一次手动检查更新的时间，用于接口冷却。
+     */
+    var lastUpdateCheckAttempt: Long
+        get() = getLong("lastUpdateCheckAttempt", 0)
+        set(value) {
+            putLong("lastUpdateCheckAttempt", value)
+        }
+
+    /**
+     * 最近一次检查更新的失败提示，冷却期内直接复用。
+     */
+    var lastUpdateCheckError: String
+        get() = getString("lastUpdateCheckError", "").orEmpty()
+        set(value) {
+            putString("lastUpdateCheckError", value)
+        }
+
+    /**
      * 是否是首次打开应用
      * 返回 true 后会将状态设为 false（仅触发一次）
      */

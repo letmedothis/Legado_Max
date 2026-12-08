@@ -33,7 +33,7 @@ object AppUpdateGitee : AppUpdate.AppUpdateInterface {
             url(lastReleaseUrl)
         }
         if (!res.isSuccessful) {
-            throw NoStackTraceException("获取新版本出错(${res.code})")
+            throw NoStackTraceException(UpdateHttpError.message(res))
         }
         val body = res.body.text()
         if (body.isBlank()) {
@@ -49,20 +49,19 @@ object AppUpdateGitee : AppUpdate.AppUpdateInterface {
 
     override fun check(
         scope: CoroutineScope,
-    ): Coroutine<AppUpdate.UpdateInfo> {
+    ): Coroutine<AppUpdate.UpdateInfo?> {
         return Coroutine.async(scope) {
             getLatestRelease()
                 .filter { it.appVariant == checkVariant }
                 .firstOrNull { it.isNewerThan(AppConst.appInfo.versionName) }
                 ?.let {
-                    return@async AppUpdate.UpdateInfo(
+                    AppUpdate.UpdateInfo(
                         it.versionName,
                         it.note,
                         it.downloadUrl,
                         it.name
                     )
                 }
-            throw NoStackTraceException("已是最新版本")
         }.timeout(10000)
     }
 

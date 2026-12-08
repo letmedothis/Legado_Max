@@ -22,7 +22,10 @@ object AppUpdate {
 
     interface AppUpdateInterface {
 
-        fun check(scope: CoroutineScope): Coroutine<UpdateInfo>
+        /**
+         * 检查更新。返回 null 表示已是最新版本，不计为错误。
+         */
+        fun check(scope: CoroutineScope): Coroutine<UpdateInfo?>
 
         fun getAllVariants(scope: CoroutineScope): Coroutine<List<UpdateInfo>>
 

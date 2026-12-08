@@ -553,10 +553,10 @@ class MainActivity :
             if (AppConfig.autoUpdateVariant) {
                 if (LocalConfig.lastCheckUpdate + 24.hours.inWholeMilliseconds < System.currentTimeMillis()) {
                     AppUpdate.gitHubUpdate.check(lifecycleScope)
-                        .onSuccess {
-                            showDialogFragment(
-                                UpdateDialog(it),
-                            )
+                        .onSuccess { info ->
+                            info?.let {
+                                showDialogFragment(UpdateDialog(it))
+                            }
                         }
                     LocalConfig.lastCheckUpdate = System.currentTimeMillis()
                 }

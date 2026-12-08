@@ -13,9 +13,11 @@ import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.help.CrashHandler
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.update.AppChannelInfo
 import io.legado.app.help.update.AppUpdate
+import io.legado.app.help.update.UpdateCheckThrottle
 import io.legado.app.ui.widget.dialog.TextDialog
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.FileDoc
@@ -92,17 +94,40 @@ class AboutFragment : PreferenceFragmentCompat() {
 
     /**
      * 检测更新
+     *
+     * 冷却期内直接复用上一次结果，避免反复点击耗尽 GitHub 匿名接口配额。
      */
     private fun checkUpdate() {
+        val now = System.currentTimeMillis()
+        val cachedError = LocalConfig.lastUpdateCheckError
+        if (!UpdateCheckThrottle.shouldRequest(
+                now,
+                LocalConfig.lastUpdateCheckAttempt,
+                cachedError.isNotBlank(),
+            )
+        ) {
+            if (cachedError.isNotBlank()) {
+                appCtx.toastOnUi(cachedError)
+            } else {
+                appCtx.toastOnUi(getString(R.string.update_check_too_soon))
+            }
+            return
+        }
+        LocalConfig.lastUpdateCheckAttempt = now
         waitDialog.show()
         AppUpdate.gitHubUpdate.run {
             check(lifecycleScope)
-                .onSuccess {
-                    showDialogFragment(
-                        UpdateDialog(it)
-                    )
-                }.onError {
-                    appCtx.toastOnUi("${getString(R.string.check_update)}\n${it.localizedMessage}")
+                .onSuccess { info ->
+                    LocalConfig.lastUpdateCheckError = ""
+                    if (info == null) {
+                        appCtx.toastOnUi("${getString(R.string.check_update)}\n${getString(R.string.up_to_date)}")
+                    } else {
+                        showDialogFragment(UpdateDialog(info))
+                    }
+                }.onError { error ->
+                    val message = "${getString(R.string.check_update)}\n${error.localizedMessage}"
+                    LocalConfig.lastUpdateCheckError = message
+                    appCtx.toastOnUi(message)
                 }.onFinally {
                     waitDialog.dismiss()
                 }
