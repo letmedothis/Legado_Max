@@ -29,6 +29,7 @@ import io.legado.app.lib.dialogs.selector
 import io.legado.app.model.BookCover
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.aiTts.AiTtsConfig
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.toc.TocActivityResult
 import io.legado.app.ui.widget.seekbar.SeekBarChangeListener
@@ -219,6 +220,10 @@ class ReadAloudActivity : BaseActivity<ActivityReadAloudBinding>(imageBg = false
     }
 
     private fun adjustSpeed(delta: Int) {
+        if (isAiTtsEngine()) {
+            toastOnUi(R.string.ai_tts_speed_unsupported)
+            return
+        }
         AppConfig.ttsSpeechRate = (AppConfig.ttsSpeechRate + delta).coerceIn(0, 45)
         updateSpeedText(AppConfig.ttsSpeechRate)
         val shouldResume = BaseReadAloudService.isRun && !BaseReadAloudService.pause
@@ -236,8 +241,14 @@ class ReadAloudActivity : BaseActivity<ActivityReadAloudBinding>(imageBg = false
         if (shouldResume) ReadAloud.resume(this)
     }
 
+    private fun isAiTtsEngine(): Boolean = AiTtsConfig.engineOf(ReadAloud.ttsEngine) != null
+
     @SuppressLint("SetTextI18n")
     private fun showSpeedDialog() {
+        if (isAiTtsEngine()) {
+            toastOnUi(R.string.ai_tts_speed_unsupported)
+            return
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(22f.dpToPx().toInt(), 18f.dpToPx().toInt(), 22f.dpToPx().toInt(), 10f.dpToPx().toInt())

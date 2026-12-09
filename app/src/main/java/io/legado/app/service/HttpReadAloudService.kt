@@ -36,6 +36,7 @@ import io.legado.app.help.exoplayer.InputStreamDataSource
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.aiTts.AiTtsException
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.ui.book.read.page.entities.TextChapter
 import io.legado.app.utils.FileUtils
@@ -57,6 +58,7 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.Response
 import org.htmlunit.corejs.javascript.WrappedException
 import splitties.init.appCtx
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.net.ConnectException
@@ -148,7 +150,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         downloadTask = execute {
             downloadTaskActiveLock.withLock {
                 ensureActive()
-                val httpTts = ReadAloud.httpTTS ?: throw NoStackTraceException("tts is null")
+                val httpTts = ReadAloud.httpTTS
+                requireSpeakSource(httpTts)
                 contentList.forEachIndexed { index, content ->
                     ensureActive()
                     if (index < nowSpeak) return@forEachIndexed
@@ -190,7 +193,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         }
     }
 
-    private suspend fun preDownloadAudios(httpTts: HttpTTS) {
+    private suspend fun preDownloadAudios(httpTts: HttpTTS?) {
         val textChapter = getPreparedNextTextChapter() ?: return
         val contentList = textChapter.getNeedReadAloud(0, readAloudByPage, 0, 1)
             .splitToSequence("\n")
@@ -222,7 +225,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         downloadTask = execute {
             downloadTaskActiveLock.withLock {
                 ensureActive()
-                val httpTts = ReadAloud.httpTTS ?: throw NoStackTraceException("tts is null")
+                val httpTts = ReadAloud.httpTTS
+                requireSpeakSource(httpTts)
                 val downloaderChannel = Channel<Downloader>()
                 launch {
                     for (downloader in downloaderChannel) {
@@ -257,7 +261,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private suspend fun preDownloadAudiosStream(
-        httpTts: HttpTTS,
+        httpTts: HttpTTS?,
         downloaderChannel: Channel<Downloader>
     ) {
         val textChapter = getPreparedNextTextChapter() ?: return
@@ -277,7 +281,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun createDataSourceFactory(
-        httpTts: HttpTTS,
+        httpTts: HttpTTS?,
         speakText: String
     ): CacheDataSource.Factory {
         val upstreamFactory = DataSource.Factory {
@@ -321,10 +325,29 @@ class HttpReadAloudService : BaseReadAloudService(),
             .createMediaSource(MediaItem.fromUri(fileName))
     }
 
+    private fun requireSpeakSource(httpTts: HttpTTS?) {
+        if (httpTts == null && ReadAloud.aiTts == null) {
+            throw NoStackTraceException("未选择朗读引擎")
+        }
+    }
+
     private suspend fun getSpeakStream(
-        httpTts: HttpTTS,
+        httpTts: HttpTTS?,
         speakText: String
     ): InputStream? {
+        ReadAloud.aiTts?.let { provider ->
+            try {
+                currentCoroutineContext().ensureActive()
+                return ByteArrayInputStream(provider.synthesize(speakText))
+            } catch (e: AiTtsException) {
+                AppLog.put("AI朗读失败：${e.userMessage}", e, true)
+                pauseReadAloud()
+                throw e
+            }
+        }
+        if (httpTts == null) {
+            return null
+        }
         while (true) {
             try {
                 val analyzeUrl = AnalyzeUrl(
@@ -419,8 +442,13 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun md5SpeakFileName(content: String, textChapter: TextChapter? = this.textChapter): String {
-        return MD5Utils.md5Encode16(textChapter?.title ?: "") + "_" +
-                MD5Utils.md5Encode16("${ReadAloud.httpTTS?.url}-|-$speechRate-|-$content")
+        // AI 引擎不支持调速，缓存键里不计语速，避免改语速设置导致整章重复合成（重复计费）。
+        val speakSourceHash = ReadAloud.aiTts?.let { aiTts ->
+            MD5Utils.md5Encode16("${aiTts.cacheKey}-|-$content")
+        } ?: MD5Utils.md5Encode16(
+            "${ReadAloud.httpTTS?.url}-|-$speechRate-|-$content"
+        )
+        return MD5Utils.md5Encode16(textChapter?.title ?: "") + "_" + speakSourceHash
     }
 
     private fun createSilentSound(fileName: String) {
@@ -516,6 +544,10 @@ class HttpReadAloudService : BaseReadAloudService(),
      * 更新朗读速度
      */
     override fun upSpeechRate(reset: Boolean) {
+        if (ReadAloud.aiTts != null) {
+            // AI 引擎不支持调速，重下只会得到相同音频。
+            return
+        }
         downloadTask?.cancel()
         exoPlayer.stop()
         speechRate = AppConfig.speechRatePlay + 5

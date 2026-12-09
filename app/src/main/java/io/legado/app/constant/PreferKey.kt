@@ -46,6 +46,10 @@ object PreferKey {
     const val ttsEngine = "appTtsEngine"
     const val ttsFollowSys = "ttsFollowSys"
     const val ttsSpeechRate = "ttsSpeechRate"
+
+    // AI 朗读（DeepSeek / MiMo）配置，键名后缀为 AiTtsEngine.id
+    const val aiTtsApiKeyPrefix = "aiTtsApiKey_"
+    const val aiTtsVoicePrefix = "aiTtsVoice_"
     const val prevKeys = "prevKeyCodes"
     const val nextKeys = "nextKeyCodes"
     const val showDiscovery = "showDiscovery"

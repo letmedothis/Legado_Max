@@ -20,6 +20,7 @@ import io.legado.app.lib.theme.bottomBackground
 import io.legado.app.lib.theme.getPrimaryTextColor
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.aiTts.AiTtsConfig
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.read.ReadBookActivity
 import io.legado.app.ui.widget.seekbar.SeekBarChangeListener
@@ -210,14 +211,17 @@ class ReadAloudDialog : BaseDialogFragment(R.layout.dialog_read_aloud),
     }
 
     private fun upTtsSpeechRateEnabled(enabled: Boolean) {
+        val speedEnabled = enabled && !isAiTtsEngine()
         binding.run {
             upTtsSpeechRateText(AppConfig.ttsSpeechRate)
-            tvTtsSpeedValue.visible(enabled)
-            seekTtsSpeechRate.isEnabled = enabled
-            ivTtsSpeechReduce.isEnabled = enabled
-            ivTtsSpeechAdd.isEnabled = enabled
+            tvTtsSpeedValue.visible(speedEnabled)
+            seekTtsSpeechRate.isEnabled = speedEnabled
+            ivTtsSpeechReduce.isEnabled = speedEnabled
+            ivTtsSpeechAdd.isEnabled = speedEnabled
         }
     }
+
+    private fun isAiTtsEngine(): Boolean = AiTtsConfig.engineOf(ReadAloud.ttsEngine) != null
 
     private fun upPlayState() {
         if (!BaseReadAloudService.pause) {

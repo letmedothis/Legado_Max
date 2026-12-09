@@ -24,6 +24,11 @@
 - [Github分支GEd520](https://github.com/GEd520/legados)
 - [Github分支Suml-1](https://github.com/Suml-1/Legado_Max)
 
+**2026/12/9**
+
+- feat(朗读): 新增 AI 朗读，可选 DeepSeek 或小米 MiMo 语音合成。在朗读引擎里填好接口密钥、选好音色即可朗读，配置仅保存在本机，费用按对应官方接口规则计算。
+- fix(朗读): AI 朗读不支持调节语速，选中后语速入口会自动禁用并提示原因。
+
 **2026/12/8**
 
 - fix(检查更新): 遇到 GitHub 接口限流时提示具体重试时间，不再只显示错误码。已是最新版本改为普通提示，不再当作报错。

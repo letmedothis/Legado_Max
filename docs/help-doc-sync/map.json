@@ -79,6 +79,10 @@
     {
       "source": "app/src/main/java/io/legado/app/model/BookCover.kt",
       "docs": ["coverConfigHelp.md"]
+    },
+    {
+      "source": "app/src/main/java/io/legado/app/model/aiTts/**",
+      "docs": ["aiTtsHelp.md"]
     }
   ]
 }

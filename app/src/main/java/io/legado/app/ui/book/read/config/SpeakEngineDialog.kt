@@ -28,6 +28,8 @@ import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.aiTts.AiTtsConfig
+import io.legado.app.model.aiTts.AiTtsEngine
 import io.legado.app.ui.association.ImportHttpTtsDialog
 import io.legado.app.ui.association.ImportUrlDialogHelper
 import io.legado.app.ui.browser.WebViewActivity
@@ -131,6 +133,28 @@ requireContext().sendToClip(text)
                         .getOrNull()?.value == cbName.tag
                     cbName.setOnClickListener {
                         upTts(GSON.toJson(SelectItem(engine.label, engine.name)))
+                    }
+                }
+            }
+        }
+        AiTtsEngine.entries.forEach { engine ->
+            adapter.addHeaderView {
+                ItemHttpTtsBinding.inflate(layoutInflater, recyclerView, false).apply {
+                    sysTtsViews.add(cbName)
+                    ivMenuDelete.gone()
+                    ivEdit.setOnClickListener {
+                        showDialogFragment(AiTtsConfigDialog(engine.id))
+                    }
+                    cbName.text = engine.title
+                    cbName.tag = engine.value
+                    cbName.isChecked = GSON.fromJsonObject<SelectItem<String>>(ttsEngine)
+                        .getOrNull()?.value == engine.value
+                    cbName.setOnClickListener {
+                        upTts(GSON.toJson(SelectItem(engine.title, engine.value)))
+                        if (AiTtsConfig.apiKey(engine).isBlank()) {
+                            toastOnUi(getString(R.string.ai_tts_api_key_required, engine.title))
+                            showDialogFragment(AiTtsConfigDialog(engine.id))
+                        }
                     }
                 }
             }

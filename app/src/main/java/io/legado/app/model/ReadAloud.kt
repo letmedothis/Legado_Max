@@ -3,12 +3,15 @@ package io.legado.app.model
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.constant.IntentAction
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.help.config.AppConfig
+import io.legado.app.model.aiTts.AiTtsConfig
+import io.legado.app.model.aiTts.AiTtsProvider
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.service.HttpReadAloudService
 import io.legado.app.service.TTSReadAloudService
@@ -24,12 +27,26 @@ object ReadAloud {
     val ttsEngine get() = ReadBook.book?.getTtsEngine() ?: AppConfig.ttsEngine
     var httpTTS: HttpTTS? = null
 
+    @Volatile
+    var aiTts: AiTtsProvider? = null
+
+    /**
+     * 按当前引擎选择刷新 AI provider。
+     *
+     * 选择引擎走 [upReadAloudClass]（会停止朗读）；这里用于配置变更后在不中断朗读的情况下同步密钥/音色。
+     */
+    fun refreshAiTts() {
+        aiTts = AiTtsConfig.engineOf(ttsEngine)?.let { AiTtsConfig.providerOf(it) }
+    }
+
     /**
      * 获取朗读服务�?
      * @return 服务�?
      */
     private fun getReadAloudClass(): Class<*> {
         val ttsEngine = ttsEngine
+        httpTTS = null
+        aiTts = null
         if (ttsEngine.isNullOrBlank()) {
             return TTSReadAloudService::class.java
         }
@@ -38,8 +55,11 @@ object ReadAloud {
             if (httpTTS != null) {
                 return HttpReadAloudService::class.java
             }
+            return TTSReadAloudService::class.java
         }
-        return TTSReadAloudService::class.java
+        val aiEngine = AiTtsConfig.engineOf(ttsEngine) ?: return TTSReadAloudService::class.java
+        aiTts = AiTtsConfig.providerOf(aiEngine)
+        return HttpReadAloudService::class.java
     }
 
     /**
@@ -63,6 +83,14 @@ object ReadAloud {
         pageIndex: Int = ReadBook.durPageIndex,
         startPos: Int = 0
     ) {
+        // 配置可能在选择引擎之后才保存，这里按当前选择刷新一次 provider。
+        refreshAiTts()
+        aiTts?.takeIf { !it.isConfigured }?.let { provider ->
+            context.toastOnUi(
+                context.getString(R.string.ai_tts_api_key_required, provider.engine.title)
+            )
+            return
+        }
         val intent = Intent(context, aloudClass)
         intent.action = IntentAction.play
         intent.putExtra("play", play)
