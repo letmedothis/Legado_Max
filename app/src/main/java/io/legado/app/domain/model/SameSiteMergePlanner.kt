@@ -71,7 +71,7 @@ object SameSiteMergePlanner {
         if (judgement?.decision != SameSiteDecision.MERGE) return emptyList()
         val siteKey = SourceSiteKey.of(importedUrl) ?: return emptyList()
         return judgement.localVersions.map { it.sourceUrl }
-            .filter { it != importedUrl && SourceSiteKey.of(it.sourceUrl) == siteKey }
+            .filter { it != importedUrl && SourceSiteKey.of(it) == siteKey }
     }
 
     private fun decide(
