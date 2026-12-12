@@ -16,6 +16,7 @@ object HelpDocManager {
                 HelpDoc("txtTocRuleHelp", "txt目录正则说明"),
                 HelpDoc("dictRuleHelp", "字典规则说明"),
                 HelpDoc("httpTTSHelp", "在线朗读规则"),
+                HelpDoc("aiTtsHelp", "AI朗读说明"),
                 HelpDoc("debugHelp", "书源调试说明")
             )
         ),

@@ -113,8 +113,10 @@ object UrlRecordInterceptor : Interceptor {
                     // 简单的URL脱敏（移除敏感参数）
                     val sanitizedUrl = sanitizeUrl(url)
                     
-                    // 提取请求头信息
-                    val requestHeaders = request.headers.toMap()
+                    // 提取请求头信息，鉴权头脱敏后再写调试日志
+                    val requestHeaders = request.headers.toMap().mapValues { (name, value) ->
+                        if (isSensitiveHeader(name)) "***" else value
+                    }
                     val userAgent = request.header("User-Agent")
                     val cookies = request.header("Cookie")
 
@@ -151,6 +153,15 @@ object UrlRecordInterceptor : Interceptor {
                 }
             }
         }
+    }
+
+    /**
+     * 鉴权类请求头不写进调试日志，避免 API Key / Token 落库。
+     */
+    private fun isSensitiveHeader(name: String): Boolean {
+        return name.equals("Authorization", ignoreCase = true) ||
+                name.equals("api-key", ignoreCase = true) ||
+                name.equals("x-api-key", ignoreCase = true)
     }
 
     /**

@@ -4,4 +4,5 @@
 * localBook 本地书籍解析
 * rss 订阅规则解析
 * webBook 获取网络书籍
+* aiTts AI朗读（DeepSeek / 小米 MiMo 语音合成）
 
