@@ -44,10 +44,11 @@ object SourceSiteKey {
         }
         val host = rawHost.lowercase(Locale.ROOT).removeSuffix(".")
         if (host.isEmpty()) return null
-        val port = when (portText) {
-            // 未写端口，或只带了一个冒号（https://a.com:/），都按协议默认端口算
-            null, "" -> defaultPort(scheme)
-            else -> portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        // 未写端口，或只带了一个冒号（https://a.com:/），都按协议默认端口算
+        val port = if (portText.isNullOrEmpty()) {
+            defaultPort(scheme)
+        } else {
+            portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         }
         return if (isAddressLike(host)) {
             "address://$host:${port ?: "?"}"

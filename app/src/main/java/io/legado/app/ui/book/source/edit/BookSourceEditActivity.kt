@@ -916,12 +916,15 @@ class BookSourceEditActivity :
      * 例外是表单内容来自导入：导入的版本比当前保存的版本旧时才拦截，避免旧版盖掉新版。
      *
      * [mergeAwayUrls] / [onMerged] 见「判断合并同站点书源」。
+     *
+     * [onSuccess] 必须保持在最后：各保存入口都用尾随 lambda 传它，
+     * 而 Kotlin 会把尾随 lambda 绑定到函数的最后一个函数类型参数，排在它后面的函数参数会把回调抢走。
      */
     private fun saveSource(
         source: BookSource,
-        onSuccess: ((BookSource) -> Unit)? = null,
         mergeAwayUrls: List<String> = emptyList(),
         onMerged: ((Int) -> Unit)? = null,
+        onSuccess: ((BookSource) -> Unit)? = null,
     ) {
         val url = source.bookSourceUrl
         val importedTime = viewModel.importedUpdateTime
@@ -988,7 +991,12 @@ class BookSourceEditActivity :
             negativeButton(R.string.cancel)
             neutralButton(R.string.view_existing_source) {
                 viewLocalVersions(listOf(existing.toVersion())) {
-                    saveSource(getSource(), onSuccess, mergeAwayUrls, onMerged)
+                    saveSource(
+                        getSource(),
+                        mergeAwayUrls = mergeAwayUrls,
+                        onMerged = onMerged,
+                        onSuccess = onSuccess
+                    )
                 }
             }
         }
@@ -1016,7 +1024,12 @@ class BookSourceEditActivity :
             negativeButton(R.string.cancel)
             neutralButton(R.string.view_existing_source) {
                 viewLocalVersions(listOf(existing.toVersion())) {
-                    saveSource(getSource(), onSuccess, mergeAwayUrls, onMerged)
+                    saveSource(
+                        getSource(),
+                        mergeAwayUrls = mergeAwayUrls,
+                        onMerged = onMerged,
+                        onSuccess = onSuccess
+                    )
                 }
             }
         }
