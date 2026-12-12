@@ -61,6 +61,19 @@ object SameSiteMergePlanner {
         }
     }
 
+    /**
+     * 导入地址为 [importedUrl] 的书源时要并入的本地旧版本地址，空列表表示不合并。
+     *
+     * [judgement] 是按判断时的导入地址算的。判断之后这条导入书源可能被改过地址（例如编辑 JSON），
+     * 这时结果已经过期，不能拿来并掉别的站点的本地版本：只保留与当前地址仍属同一站点的本地版本。
+     */
+    fun mergeAwayUrls(judgement: SameSiteJudgement?, importedUrl: String): List<String> {
+        if (judgement?.decision != SameSiteDecision.MERGE) return emptyList()
+        val siteKey = SourceSiteKey.of(importedUrl) ?: return emptyList()
+        return judgement.localVersions.map { it.sourceUrl }
+            .filter { it != importedUrl && SourceSiteKey.of(it.sourceUrl) == siteKey }
+    }
+
     private fun decide(
         me: SourceVersion,
         siblings: List<SourceVersion>,

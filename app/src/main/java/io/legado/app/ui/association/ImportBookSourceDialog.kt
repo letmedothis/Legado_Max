@@ -326,6 +326,8 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
             GSON.fromJsonObject<BookSource>(code).getOrNull()?.let { source ->
                 viewModel.allSources[it] = source
                 adapter.setItem(it, source)
+                // 地址或更新时间可能被改了：状态提示、勾选和同站点判断都按改后的内容重新算
+                viewModel.comparisonSource()
             }
         }
     }

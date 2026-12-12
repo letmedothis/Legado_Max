@@ -136,4 +136,60 @@ class SameSiteMergePlannerTest {
         assertEquals(SameSiteDecision.MERGE, samePort[0]!!.decision)
         assertNull(otherPort[0])
     }
+
+    @Test
+    fun `merge away lists only local versions that still share the imported site`() {
+        val judgement = SameSiteMergePlanner.judge(
+            listOf(version("https://a.com", 300)),
+            listOf(
+                version("https://a.com", 100),
+                version("https://www.a.com", 200),
+                version("http://a.com:8080/x", 150),
+            ),
+        )[0]!!
+        assertEquals(SameSiteDecision.MERGE, judgement.decision)
+
+        assertEquals(
+            listOf("https://www.a.com", "http://a.com:8080/x"),
+            SameSiteMergePlanner.mergeAwayUrls(judgement, "https://a.com"),
+        )
+        // 判断之后这条导入书源在 JSON 编辑里换了地址写法：仍是同站点，照常并入其他旧版
+        assertEquals(
+            listOf("https://www.a.com", "http://a.com:8080/x"),
+            SameSiteMergePlanner.mergeAwayUrls(judgement, "https://www.a.com/"),
+        )
+        // 判断之后这条导入书源被改成了本地另一个旧版的地址：与导入地址相同的那条按“更新”处理，不再并入
+        assertEquals(
+            listOf("https://www.a.com"),
+            SameSiteMergePlanner.mergeAwayUrls(judgement, "http://a.com:8080/x"),
+        )
+    }
+
+    @Test
+    fun `merge away drops a judgement made for another site`() {
+        val judgement = SameSiteMergePlanner.judge(
+            listOf(version("https://a.com", 300)),
+            listOf(version("https://www.a.com", 200)),
+        )[0]!!
+
+        // 判断之后这条导入书源被改成了别的站点，原判断不能再拿来并掉本地旧版
+        assertEquals(emptyList<String>(), SameSiteMergePlanner.mergeAwayUrls(judgement, "https://b.com"))
+        assertEquals(emptyList<String>(), SameSiteMergePlanner.mergeAwayUrls(judgement, "本地书源"))
+    }
+
+    @Test
+    fun `nothing is merged away without a merge decision`() {
+        val keepLocal = SameSiteMergePlanner.judge(
+            listOf(version("https://a.com", 100)),
+            listOf(version("https://www.a.com", 200)),
+        )[0]!!
+        val undecided = SameSiteMergePlanner.judge(
+            listOf(version("https://a.com", 0)),
+            listOf(version("https://www.a.com", 200)),
+        )[0]!!
+
+        assertEquals(emptyList<String>(), SameSiteMergePlanner.mergeAwayUrls(keepLocal, "https://a.com"))
+        assertEquals(emptyList<String>(), SameSiteMergePlanner.mergeAwayUrls(undecided, "https://a.com"))
+        assertEquals(emptyList<String>(), SameSiteMergePlanner.mergeAwayUrls(null, "https://a.com"))
+    }
 }

@@ -1607,7 +1607,12 @@ class BookSourceEditActivity :
         showDialogFragment(SourceJsonEditDialog(json) { newJson ->
             try {
                 val newSource = GSON.fromJsonObject<BookSource>(newJson).getOrThrow()
-                upSourceView(newSource)
+                // 表单内容来自粘贴/扫码导入时，改 JSON 后仍算导入内容，更新时间以改后的为准
+                if (viewModel.importedUpdateTime != null) {
+                    upImportedSource(newSource)
+                } else {
+                    upSourceView(newSource)
+                }
             } catch (e: Exception) {
                 toastOnUi(R.string.json_format)
             }

@@ -304,12 +304,13 @@ class ImportBookSourceViewModel(app: Application) : BaseViewModel(app) {
     fun pendingMergeCount(): Int =
         selectStatus.indices.count { mergedAwayUrls(it, allSources[it])?.isNotEmpty() == true }
 
-    /** 第 [index] 条选中导入时要并入的本地旧版本地址；不是合并项时返回 null */
-    private fun mergedAwayUrls(index: Int, source: BookSource): List<String>? {
-        val judgement = siteJudgements.getOrNull(index) ?: return null
-        if (judgement.decision != SameSiteDecision.MERGE) return null
-        return judgement.localVersions.map { it.sourceUrl }.filter { it != source.bookSourceUrl }
-    }
+    /**
+     * 第 [index] 条选中导入时要并入的本地旧版本地址；没有可并入的版本时返回 null。
+     * 这条导入书源在判断之后被改过地址时只并入仍同站点的本地版本（见 [SameSiteMergePlanner.mergeAwayUrls]）。
+     */
+    private fun mergedAwayUrls(index: Int, source: BookSource): List<String>? =
+        SameSiteMergePlanner.mergeAwayUrls(siteJudgements.getOrNull(index), source.bookSourceUrl)
+            .takeIf { it.isNotEmpty() }
 
     private suspend fun queryComparisons(): List<Comparison> {
         val exactParts = allSources.map { appDb.bookSourceDao.getBookSourcePart(it.bookSourceUrl) }
