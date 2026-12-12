@@ -9,7 +9,7 @@
 | 文件 | 名称 | 触发 | 职责 |
 | --- | --- | --- | --- |
 | `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug。构建通过后由 `publish` 发布到 GitHub Releases。 |
-| `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。 |
+| `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。该步骤失败时，把编译错误、AAPT 错误、测试失败摘要和 Lint 错误写成该作业页面上公开可见的注解（步骤日志需登录查看）。 |
 | `build-onlyDebug.yaml` | Build PR and Debug APKs | 目标为 `main` 的 PR 或手动运行 | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。 |
 | `web.yml` | Build Web | APK 工作流调用或手动运行 | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。 |
 

@@ -77,8 +77,51 @@ jobs:
       - name: AppMax JVM Unit Tests and Android Lint
         id: android-checks
         # 两个任务共用编译产物，--continue 保留失败结果并尽量完成其余独立检查。
+        # 输出同时存成 gradle-check.log，失败时由下一步摘出编译错误写成注解；pipefail 保证失败仍以 Gradle 的退出码结束。
         run: |
-          ./gradlew :app:testAppMaxDebugUnitTest :app:lintAppMaxDebug --continue --parallel --daemon --warning-mode all
+          set -o pipefail
+          ./gradlew :app:testAppMaxDebugUnitTest :app:lintAppMaxDebug --continue --parallel --daemon --warning-mode all 2>&1 | tee gradle-check.log
+
+      - name: Report build errors as annotations
+        if: ${{ failure() && steps.android-checks.outcome == 'failure' }}
+        # 步骤日志要登录才能查看，注解在运行页公开可见：把 Kotlin/Java 编译错误、AAPT 错误、测试失败摘要
+        # 和 Lint 错误写成注解。单条注解最多 4096 字符、一步最多 10 条，所以按 3000 字符分段。
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          keep, in_cause = [], False
+          try:
+              log = open("gradle-check.log", encoding="utf-8", errors="replace")
+          except OSError:
+              log = []
+          for raw in log:
+              line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw.rstrip())
+              if in_cause:
+                  if line.startswith("* Try:"):
+                      in_cause = False
+                  else:
+                      keep.append(line)
+                      continue
+              if line.startswith("* What went wrong:"):
+                  in_cause = True
+                  keep.append(line)
+              elif re.search(r"(^|\s)e: file:|\berror:|^ERROR:", line):
+                  keep.append(line.strip())
+              elif re.search(r" > .+ FAILED$|tests completed, \d+ failed|^FAILURE:|Execution failed for task|^> Compilation|Lint found errors", line):
+                  keep.append(line.strip())
+          lint = "app/build/intermediates/lint_intermediate_text_report/appMaxDebug/lintReportAppMaxDebug/lint-results-appMaxDebug.txt"
+          if os.path.isfile(lint):
+              errors = [l.rstrip() for l in open(lint, encoding="utf-8", errors="replace") if ": Error:" in l]
+              if errors:
+                  keep.append("--- Lint errors ---")
+                  keep.extend(errors[:60])
+          text = "\n".join(keep)[:28000] or "构建失败，但日志里没有匹配到编译错误行，请查看上一步的日志。"
+          text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text).replace("%", "%25")
+          for start in range(0, len(text), 3000):
+              print("::error title=Build errors::" + text[start:start + 3000].replace("\n", "%0A"))
+          PY
 
       - name: Upload Test Reports
         if: ${{ !cancelled() && (steps.android-checks.outcome == 'success' || steps.android-checks.outcome == 'failure') }}
