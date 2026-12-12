@@ -20,6 +20,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_import_merge_same_site"
+        android:title="@string/menu_merge_same_site"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_keep_original_name"
         android:title="@string/keep_original_name"
         android:checkable="true"

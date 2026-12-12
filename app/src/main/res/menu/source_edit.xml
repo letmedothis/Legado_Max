@@ -99,6 +99,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_merge_same_site"
+        android:title="@string/menu_merge_same_site"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_help"
         android:title="@string/help"
         app:showAsAction="never" />

@@ -6,6 +6,9 @@ import io.legado.app.R
 import io.legado.app.base.BaseViewModel
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.repository.BookSourceVersionRepository
+import io.legado.app.domain.model.SourceSiteKey
+import io.legado.app.domain.model.SourceVersion
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.ConcurrentRateLimiter.Companion.concurrentRecordMap
 import io.legado.app.help.RuleComplete
@@ -38,6 +41,15 @@ class BookSourceEditViewModel(application: Application) : BaseViewModel(applicat
     private var originalUrl: String? = null
 
     /**
+     * 本次编辑里粘贴/扫码导入的版本的更新时间，保存时据此判断新旧。
+     * null 表示表单不是导入来的（手填，或直接编辑本地书源），这时不做自动判断；
+     * 导入的书源自己没有更新时间时为 0。
+     */
+    var importedUpdateTime: Long? = null
+
+    private val versionGateway = BookSourceVersionRepository(appDb.bookSourceDao)
+
+    /**
      * 加载待编辑的书源并回调界面。
      *
      * 同样用 executeLazy + start：onFinally 一旦漏执行，界面不会绑定数据（空白页），
@@ -68,13 +80,21 @@ class BookSourceEditViewModel(application: Application) : BaseViewModel(applicat
      *
      * 书源 URL 变更时的书籍迁移也放在本协程内：原先在 Activity 的 lifecycleScope 里做，
      * Activity 一旦销毁该协程被取消，迁移与结果回传会一起丢失。
+     *
+     * [mergeAwayUrls] 是「判断合并同站点书源」确认后要并入当前书源的旧版本地址：
+     * 与保存同在一个协程内完成，保存计数直到合并结束才复位，中途退出不会留下只合并了一半的状态。
+     *
+     * @param onMerged 合并完成后回调实际并入的旧版本数，先于 [success] 执行
      */
     fun save(
         source: BookSource,
         finally: (() -> Unit)? = null,
-        success: ((BookSource) -> Unit)? = null
+        success: ((BookSource) -> Unit)? = null,
+        mergeAwayUrls: List<String> = emptyList(),
+        onMerged: ((Int) -> Unit)? = null,
     ) {
         var migrated = false
+        var mergedCount = 0
         executeLazy {
             if (source.bookSourceUrl.isBlank() || source.bookSourceName.isBlank()) {
                 throw NoStackTraceException(context.getString(R.string.non_null_name_url))
@@ -106,6 +126,8 @@ class BookSourceEditViewModel(application: Application) : BaseViewModel(applicat
             }
             appDb.bookSourceDao.insert(source)
             bookSource = source
+            // 导入的版本已落库，之后的改动属于本地编辑，不再拿导入时间判断新旧
+            importedUpdateTime = null
             concurrentRecordMap.remove(source.bookSourceUrl) // 删除并发限制缓存
             // 源地址变了：书架里关联这本书源的书籍一起迁移，避免换地址后书籍丢源。
             // 迁移是附带动作，单独兜底：它失败不能连累"书源已保存"这个结果，
@@ -119,10 +141,21 @@ class BookSourceEditViewModel(application: Application) : BaseViewModel(applicat
                     }
                 }.onFailure { it.printOnDebug() }
             }
+            // 同站点合并：当前版本已落库，再把它替代的旧版本并入。同样是附带动作，单独兜底
+            if (mergeAwayUrls.isNotEmpty()) {
+                runCatching {
+                    mergedCount = SourceHelp.mergeBookSources(
+                        mapOf(source.bookSourceUrl to mergeAwayUrls)
+                    )
+                }.onFailure { it.printOnDebug() }
+            }
             source
         }.onSuccess {
             if (migrated) {
                 context.toastOnUi(R.string.migrate_book_origin_done)
+            }
+            if (mergeAwayUrls.isNotEmpty()) {
+                onMerged?.invoke(mergedCount)
             }
             success?.invoke(it)
         }.onError {
@@ -135,6 +168,19 @@ class BookSourceEditViewModel(application: Application) : BaseViewModel(applicat
 
     /** 按地址查已存在的书源，供保存前的重复覆盖检测使用（DB 访问收在 ViewModel，UI 不直连 DAO） */
     suspend fun findByUrl(url: String): BookSource? = appDb.bookSourceDao.getBookSource(url)
+
+    /**
+     * 本地与 [sourceUrl] 同站点（域名或 IP:端口相同）的其他书源版本。
+     * 地址完全相同的那条由保存闸门按“地址重复”处理，这里不返回；
+     * 本次编辑的原书源也不返回——改了地址保存时它本来就会被替换并迁移书籍。
+     */
+    suspend fun findSameSiteVersions(sourceUrl: String): List<SourceVersion> {
+        val siteKey = SourceSiteKey.of(sourceUrl) ?: return emptyList()
+        val excluded = setOf(sourceUrl, bookSource?.bookSourceUrl)
+        return versionGateway.listVersions().filter {
+            it.sourceUrl !in excluded && SourceSiteKey.of(it.sourceUrl) == siteKey
+        }
+    }
 
     fun pasteSource(onSuccess: (source: BookSource) -> Unit) {
         execute(context = Dispatchers.Main) {

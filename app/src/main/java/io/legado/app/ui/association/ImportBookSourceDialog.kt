@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.legado.app.R
 import io.legado.app.base.BaseDialogFragment
@@ -21,9 +22,11 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.databinding.DialogCustomGroupBinding
 import io.legado.app.databinding.DialogRecyclerViewBinding
 import io.legado.app.databinding.ItemSourceImportBinding
+import io.legado.app.domain.model.SourceVersion
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.primaryColor
+import io.legato.app.ui.book.source.edit.BookSourceEditLauncher
 import io.legado.app.ui.book.source.manage.BookSourceActivity
 import io.legado.app.ui.widget.dialog.CodeDialog
 import io.legado.app.ui.widget.dialog.WaitDialog
@@ -35,8 +38,10 @@ import io.legado.app.utils.putPrefBoolean
 import io.legado.app.utils.setLayout
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
+import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import io.legado.app.utils.visible
+import kotlinx.coroutines.launch
 import splitties.views.onClick
 
 /**
@@ -57,12 +62,23 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
     private val viewModel by viewModels<ImportBookSourceViewModel>()
     private val adapter by lazy { SourcesAdapter(requireContext()) }
     private var enableLocate = false
+    // 打开本地旧版编辑页后置位，返回弹窗时重新比对
+    private var refreshComparisonOnResume = false
     private val canShowLocate: Boolean
         get() = arguments?.getBoolean("finishOnDismiss") != true
 
     override fun onStart() {
         super.onStart()
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从本地旧版编辑页返回：期间本地书源可能被改动或删除，重新比对再让用户决定
+        if (refreshComparisonOnResume) {
+            refreshComparisonOnResume = false
+            viewModel.comparisonSource()
+        }
     }
 
     override fun onDismiss(dialog: DialogInterface) {
@@ -86,12 +102,7 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
         }
         binding.tvOk.visible()
         binding.tvOk.setOnClickListener {
-            val waitDialog = WaitDialog(requireContext())
-            waitDialog.show()
-            viewModel.importSelect {
-                waitDialog.dismiss()
-                dismissAllowingStateLoss()
-            }
+            confirmImport()
         }
         binding.tvFooterLeft.visible()
         binding.tvFooterLeft.setOnClickListener {
@@ -122,6 +133,10 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
                     visible()
                 }
             }
+            // 同站点判断是随比对结果一起刷新的，这里顺带提示可合并的条数
+            viewModel.takeSiteJudgeResult()?.let { mergeCount ->
+                toastOnUi(getString(R.string.same_site_judged, mergeCount))
+            }
         }
         val source = arguments?.getString("source")
         if (source.isNullOrEmpty()) {
@@ -129,6 +144,58 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
             return
         }
         viewModel.importSource(source)
+    }
+
+    /**
+     * 确定导入。勾选项里有“同站点合并”时先确认一次：合并会把本地旧版送进回收站，
+     * 不适合和普通导入一样点一下就执行。
+     */
+    private fun confirmImport() {
+        val mergeCount = viewModel.pendingMergeCount()
+        if (mergeCount > 0) {
+            alert(R.string.import_merge_title) {
+                setMessage(
+                    getString(R.string.import_merge_confirm_msg, mergeCount) +
+                        // 回收站停用时被合并的旧版是直接删除，文案里“进入回收站”不成立，补不可恢复提醒
+                        if (AppConfig.sourceRecycleBinEnabled) "" else
+                            "\n\n" + getString(R.string.overwrite_irrecoverable_hint)
+                )
+                okButton { importSelected() }
+                cancelButton()
+            }
+            return
+        }
+        importSelected()
+    }
+
+    private fun importSelected() {
+        val waitDialog = WaitDialog(requireContext())
+        waitDialog.show()
+        viewModel.importSelect {
+            waitDialog.dismiss()
+            dismissAllowingStateLoss()
+        }
+    }
+
+    /**
+     * 打开本地旧版书源的编辑页比较，返回弹窗后会重新比对。
+     * 同站点有多个本地版本时先让用户选一个。
+     */
+    private fun openLocalVersions(versions: List<SourceVersion>) {
+        if (versions.size > 1) {
+            val names: List<CharSequence> = versions.map { "${it.sourceName} ${it.sourceUrl}" }
+            alert(R.string.view_existing_source) {
+                items(names) { _, index ->
+                    openLocalVersions(listOf(versions[index]))
+                }
+            }
+            return
+        }
+        val sourceUrl = versions.singleOrNull()?.sourceUrl ?: return
+        refreshComparisonOnResume = true
+        lifecycleScope.launch {
+            BookSourceEditLauncher.open(requireContext(), sourceUrl)
+        }
     }
 
     private fun upSelectText() {
@@ -192,6 +259,8 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
                 adapter.notifyDataSetChanged()
                 upSelectText()
             }
+
+            R.id.menu_import_merge_same_site -> viewModel.judgeSameSite()
 
             R.id.menu_keep_original_name -> {
                 item.isChecked = !item.isChecked
@@ -294,13 +363,14 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
                 } else {
                     showComment.gone()
                 }
-                val localSource = viewModel.checkSources[holder.layoutPosition]
-                val stateText = when {
-                    localSource == null -> "新增"
-                    item.lastUpdateTime > localSource.lastUpdateTime -> "更新"
-                    else -> "已有"
+                tvSourceState.setText(viewModel.importState(holder.layoutPosition).label)
+                val localVersions = viewModel.localVersions(holder.layoutPosition)
+                if (localVersions.isEmpty()) {
+                    ivOpenExisting.gone()
+                } else {
+                    ivOpenExisting.visible()
                 }
-                tvSourceState.text = stateText
+                val localSource = viewModel.checkSources[holder.layoutPosition]
                 if (canShowLocate && enableLocate && localSource != null) {
                     ivLocate.visible()
                 } else {
@@ -329,6 +399,9 @@ class ImportBookSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_vie
                             requestId = holder.layoutPosition.toString()
                         )
                     )
+                }
+                ivOpenExisting.setOnClickListener {
+                    openLocalVersions(viewModel.localVersions(holder.layoutPosition))
                 }
                 ivLocate.setOnClickListener {
                     val source = viewModel.checkSources.getOrNull(holder.layoutPosition)

@@ -117,6 +117,38 @@ object SourceHelp {
         AppCacheManager.clearSourceVariables()
     }
 
+    /**
+     * 合并同站点的书源版本：被新版替代的旧源进回收站并清理，
+     * 名下书籍改挂到保留版本地址，避免合并后书籍丢源。
+     *
+     * 必须在保留版本落库之后再调用：顺序反了，中途失败会留下“旧版已删、新版未存”的空档。
+     * 保留版本不在库里时（例如 18+ 书源被拒绝导入）整组跳过，合并不能变成凭空删源。
+     *
+     * @param groups 保留版本地址 → 它替代的旧版本地址
+     * @return 实际并入的旧版本数
+     */
+    fun mergeBookSources(groups: Map<String, List<String>>): Int {
+        if (groups.isEmpty()) return 0
+        var merged = 0
+        appDb.runInTransaction {
+            groups.forEach { (survivorUrl, supersededUrls) ->
+                if (!appDb.bookSourceDao.has(survivorUrl)) return@forEach
+                supersededUrls.distinct().forEach { oldUrl ->
+                    if (oldUrl == survivorUrl) return@forEach
+                    val oldSource = appDb.bookSourceDao.getBookSource(oldUrl) ?: return@forEach
+                    SourceRecycleBinHelp.recycleBookSources(listOf(oldSource))
+                    deleteBookSourceInternal(oldUrl)
+                    appDb.bookDao.updateOrigin(oldUrl, survivorUrl)
+                    merged++
+                }
+            }
+        }
+        if (merged > 0) {
+            AppCacheManager.clearSourceVariables()
+        }
+        return merged
+    }
+
     fun deleteRssSources(sources: List<RssSource>) {
         appDb.runInTransaction {
             SourceRecycleBinHelp.recycleRssSources(sources)

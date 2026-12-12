@@ -25,6 +25,10 @@ import io.legado.app.data.entities.rule.ExploreRule
 import io.legado.app.data.entities.rule.SearchRule
 import io.legado.app.data.entities.rule.TocRule
 import io.legado.app.databinding.ActivityBookSourceEditBinding
+import io.legado.app.domain.model.SourceSiteKey
+import io.legado.app.domain.model.SourceVersion
+import io.legado.app.domain.model.SourceVersionRelation
+import io.legado.app.domain.model.SourceVersionRule
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.dialogs.SelectItem
@@ -73,6 +77,9 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splitties.views.bottomPadding
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 书源编辑Activity
@@ -116,6 +123,14 @@ class BookSourceEditActivity :
     // 避免后者误触发调用方（详情页/换源对话框/阅读页）的刷新逻辑。
     private var initialSource: BookSource? = null
 
+    // 「查看本地版本」期间暂存的当前表单内容（见 showExistingSource）
+    private var compareSnapshot: BookSource? = null
+    private val isViewingExistingSource: Boolean
+        get() = compareSnapshot != null
+    // 查看本地版本结束后要继续的流程：重新走一遍保存判断，本地书源可能刚被改动
+    private var afterViewingExisting: (() -> Unit)? = null
+    private var subtitleBeforeViewing: CharSequence? = null
+
     /**
      * JS 书源兜底重定向。
      *
@@ -126,14 +141,27 @@ class BookSourceEditActivity :
         StartActivityContract(CodeEditActivity::class.java),
     ) { result ->
         setResult(result.resultCode, result.data)
+        if (isViewingExistingSource) {
+            // 查看本地版本期间本页又被拉起去编辑 JS 书源：先退出查看态，免得 finish 被当成“返回保存确认”
+            compareSnapshot = null
+            afterViewingExisting = null
+            binding.titleBar.subtitle = subtitleBeforeViewing
+        }
         finish()
+    }
+
+    // 「查看本地版本」遇到单文件 JS 书源时进代码编辑页，返回后回到之前的流程
+    private val viewJsSourceLauncher = registerForActivityResult(
+        StartActivityContract(CodeEditActivity::class.java)
+    ) {
+        resumeAfterViewingExisting()
     }
 
     // 二维码扫描结果回调：用于从二维码导入书源
     private val qrCodeResult = registerForActivityResult(QrCodeResult()) {
         it ?: return@registerForActivityResult
         viewModel.importSource(it) { source ->
-            upSourceView(source)
+            upImportedSource(source)
         }
     }
     // 文件选择回调：用于选择本地书源文件
@@ -514,6 +542,11 @@ class BookSourceEditActivity :
      * 处理选项菜单项点击事件
      */
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
+        // 查看本地版本期间表单里是本地版本的内容，任何保存入口都不能走，否则会把新旧两版混着写库
+        if (isViewingExistingSource) {
+            toastOnUi(R.string.viewing_existing_source_hint)
+            return true
+        }
         when (item.itemId) {
             R.id.menu_fullscreen_edit -> onFullEditClicked()
 
@@ -543,7 +576,7 @@ class BookSourceEditActivity :
             R.id.menu_clear_cookie -> viewModel.clearCookie(getSource().bookSourceUrl)
             R.id.menu_auto_complete -> viewModel.autoComplete = !viewModel.autoComplete
             R.id.menu_copy_source -> sendToClip(GSON.toJson(getSource()))
-            R.id.menu_paste_source -> viewModel.pasteSource { upSourceView(it) }
+            R.id.menu_paste_source -> viewModel.pasteSource { upImportedSource(it) }
             R.id.menu_qr_code_camera -> qrCodeResult.launch()
             R.id.menu_share_str -> share(GSON.toJson(getSource()))
             R.id.menu_share_qr -> shareWithQr(
@@ -554,6 +587,7 @@ class BookSourceEditActivity :
 
             R.id.menu_log -> showDialogFragment<AppLogDialog>()
             R.id.menu_source_info -> showSourceInfo()
+            R.id.menu_merge_same_site -> mergeSameSiteSources()
             R.id.menu_help -> showHelp("ruleHelp")
             R.id.menu_login -> saveSource(getSource()) { source ->
                 startActivity<SourceLoginActivity> {
@@ -665,6 +699,11 @@ class BookSourceEditActivity :
      * 如果有未保存的修改，弹出确认对话框
      */
     override fun finish() {
+        // 「查看本地版本」时按返回 = 回到之前的操作，而不是退出编辑页
+        if (isViewingExistingSource) {
+            exitViewingExistingSource()
+            return
+        }
         if (pendingSaveCount > 0) {
             // 保存正在进行中，阻止退出，避免协程被取消导致数据丢失
             toastOnUi(R.string.save_ing)
@@ -866,20 +905,29 @@ class BookSourceEditActivity :
     }
 
     /**
-     * 保存闸门：所有会写库的入口（保存/调试/源所用API/登录/搜索/设置源变量）统一先经过这里。
+     * 保存闸门：所有会写库的入口（保存/调试/源所用API/登录/搜索/设置源变量/同站点合并）统一先经过这里。
      *
-     * 检测待保存地址是否命中列表中"另一条"已存在的书源——命中则弹覆盖警告，
-     * 用户确认后才真正保存，取消则中止（调试/登录/搜索等入口因此不会跳转）。
-     * bookSourceUrl 是主键，未改地址时命中的就是本条源自身，无覆盖风险，直接放行不查询。
+     * 待保存地址命中"另一条"已存在的书源时，先按更新时间判断新旧，而不是一律弹覆盖警告：
+     * - 粘贴/扫码导入的版本更新 → 直接用新版覆盖；
+     * - 导入的版本更旧、更新时间相同或无法判断 → 弹窗显示两边的更新时间，
+     *   并提供「查看本地版本」让用户打开旧书源比较后再决定；
+     * - 手工改地址触发的重复没有可靠的版本时间，保持原来的弹窗确认。
+     * bookSourceUrl 是主键，未改地址时命中的就是本条源自身，无覆盖风险，直接放行不查询；
+     * 例外是表单内容来自导入：导入的版本比当前保存的版本旧时才拦截，避免旧版盖掉新版。
+     *
+     * [mergeAwayUrls] / [onMerged] 见「判断合并同站点书源」。
      */
     private fun saveSource(
         source: BookSource,
-        onSuccess: ((BookSource) -> Unit)? = null
+        onSuccess: ((BookSource) -> Unit)? = null,
+        mergeAwayUrls: List<String> = emptyList(),
+        onMerged: ((Int) -> Unit)? = null,
     ) {
         val url = source.bookSourceUrl
-        val originalUrl = viewModel.bookSource?.bookSourceUrl
-        if (url.isBlank() || url == originalUrl) {
-            performSave(source, onSuccess)
+        val importedTime = viewModel.importedUpdateTime
+        val inPlace = url == viewModel.bookSource?.bookSourceUrl
+        if (url.isBlank() || (inPlace && importedTime == null)) {
+            performSave(source, onSuccess, mergeAwayUrls, onMerged)
             return
         }
         // 经 ViewModel 的 execute 链（协程写在 VM 内，UI 不直连 DAO）：block 默认在 IO 上跑、回调回 Main；
@@ -888,29 +936,268 @@ class BookSourceEditActivity :
             .onSuccess { existing ->
                 // 回调在 Main 且 Coroutine 仅在 scope 活跃时派发；为保险仍防一道销毁守卫
                 if (isFinishing || isDestroyed) return@onSuccess
-                if (existing != null) {
-                    // 回收站停用时覆盖等于永久丢弃，弹窗补不可恢复提醒
-                    val binHint = if (AppConfig.sourceRecycleBinEnabled) "" else
-                        "\n\n" + getString(R.string.overwrite_irrecoverable_hint)
-                    alert(R.string.source_url_duplicate_title) {
-                        setMessage(
-                            getString(
-                                R.string.source_url_duplicate_cover_msg,
-                                existing.bookSourceName.ifBlank { url }
-                            ) + binHint
-                        )
-                        positiveButton(R.string.overwrite) { performSave(source, onSuccess) }
-                        negativeButton(R.string.cancel)
-                    }
+                if (existing == null) {
+                    performSave(source, onSuccess, mergeAwayUrls, onMerged)
+                    return@onSuccess
+                }
+                val relation = SourceVersionRule.relation(importedTime ?: 0, existing.lastUpdateTime)
+                val overwriteDirectly = if (inPlace) {
+                    relation != SourceVersionRelation.OLDER
                 } else {
-                    performSave(source, onSuccess)
+                    relation == SourceVersionRelation.NEWER
+                }
+                when {
+                    overwriteDirectly -> performSave(source, onSuccess, mergeAwayUrls, onMerged)
+                    inPlace -> showOlderImportAlert(source, existing, onSuccess, mergeAwayUrls, onMerged)
+                    else -> showDuplicateUrlAlert(source, existing, onSuccess, mergeAwayUrls, onMerged)
                 }
             }
             .onError {
                 // 检测本身绝不能阻断保存：查询异常走此分支照常保存
                 if (isFinishing || isDestroyed) return@onError
-                performSave(source, onSuccess)
+                performSave(source, onSuccess, mergeAwayUrls, onMerged)
             }
+    }
+
+    /**
+     * 地址命中另一条已存在的书源，且没有依据判定待保存版本更新：让用户比较后再决定。
+     */
+    private fun showDuplicateUrlAlert(
+        source: BookSource,
+        existing: BookSource,
+        onSuccess: ((BookSource) -> Unit)?,
+        mergeAwayUrls: List<String>,
+        onMerged: ((Int) -> Unit)?,
+    ) {
+        val relation = SourceVersionRule.relation(incomingUpdateTime(source), existing.lastUpdateTime)
+        alert(R.string.source_url_duplicate_title) {
+            setMessage(
+                getString(
+                    R.string.source_url_duplicate_cover_msg,
+                    existing.bookSourceName.ifBlank { existing.bookSourceUrl }
+                ) + "\n\n" + getString(
+                    R.string.source_version_compare,
+                    formatUpdateTime(existing.lastUpdateTime),
+                    formatUpdateTime(incomingUpdateTime(source)),
+                    getString(relationLabel(relation))
+                ) + recycleBinDisabledHint()
+            )
+            positiveButton(R.string.overwrite) {
+                performSave(source, onSuccess, mergeAwayUrls, onMerged)
+            }
+            negativeButton(R.string.cancel)
+            neutralButton(R.string.view_existing_source) {
+                viewLocalVersions(listOf(existing.toVersion())) {
+                    saveSource(getSource(), onSuccess, mergeAwayUrls, onMerged)
+                }
+            }
+        }
+    }
+
+    /** 原地保存时，导入的版本比当前保存的版本旧：拦下来确认，避免旧版悄悄盖掉新版 */
+    private fun showOlderImportAlert(
+        source: BookSource,
+        existing: BookSource,
+        onSuccess: ((BookSource) -> Unit)?,
+        mergeAwayUrls: List<String>,
+        onMerged: ((Int) -> Unit)?,
+    ) {
+        alert(R.string.source_older_import_title) {
+            setMessage(
+                getString(
+                    R.string.source_older_import_msg,
+                    formatUpdateTime(existing.lastUpdateTime),
+                    formatUpdateTime(incomingUpdateTime(source))
+                ) + recycleBinDisabledHint()
+            )
+            positiveButton(R.string.overwrite) {
+                performSave(source, onSuccess, mergeAwayUrls, onMerged)
+            }
+            negativeButton(R.string.cancel)
+            neutralButton(R.string.view_existing_source) {
+                viewLocalVersions(listOf(existing.toVersion())) {
+                    saveSource(getSource(), onSuccess, mergeAwayUrls, onMerged)
+                }
+            }
+        }
+    }
+
+    /**
+     * 「判断合并同站点书源」：找出本地域名或 IP:端口相同的其他版本，确认后保存当前书源，
+     * 并把这些旧版本并入（进回收站、名下书籍改挂到当前书源）。
+     *
+     * 由用户主动触发而不在每次保存时自动执行：同一域名下放多个不同书源是常见情况，
+     * 自动判断会频繁误伤。
+     */
+    private fun mergeSameSiteSources() {
+        val source = getSource()
+        if (source.bookSourceUrl.isBlank()) {
+            toastOnUi(R.string.non_null_name_url)
+            return
+        }
+        if (SourceSiteKey.of(source.bookSourceUrl) == null) {
+            toastOnUi(R.string.same_site_no_site_key)
+            return
+        }
+        viewModel.execute { viewModel.findSameSiteVersions(source.bookSourceUrl) }
+            .onSuccess { versions ->
+                if (isFinishing || isDestroyed) return@onSuccess
+                if (versions.isEmpty()) {
+                    toastOnUi(R.string.same_site_none_found)
+                } else {
+                    showMergeSameSiteAlert(source, versions)
+                }
+            }
+            .onError {
+                if (isFinishing || isDestroyed) return@onError
+                toastOnUi(it.localizedMessage)
+            }
+    }
+
+    private fun showMergeSameSiteAlert(source: BookSource, versions: List<SourceVersion>) {
+        val incomingTime = incomingUpdateTime(source)
+        val relations = versions.associate {
+            it.sourceUrl to SourceVersionRule.relation(incomingTime, it.lastUpdateTime)
+        }
+        // 只有当前书源比每一个本地版本都新，才算“新版替代旧版”；否则明确告知会用当前书源覆盖不比它旧的版本
+        val currentIsNewest = relations.values.all { it == SourceVersionRelation.NEWER }
+        val items = versions.joinToString("\n\n") {
+            getString(
+                R.string.same_site_merge_item,
+                it.sourceName.ifBlank { it.sourceUrl },
+                it.sourceUrl,
+                formatUpdateTime(it.lastUpdateTime),
+                getString(relationLabel(relations[it.sourceUrl] ?: SourceVersionRelation.UNKNOWN))
+            )
+        }
+        alert(R.string.same_site_merge_title) {
+            setMessage(
+                items + "\n\n" + getString(
+                    if (currentIsNewest) R.string.same_site_merge_confirm
+                    else R.string.same_site_merge_force_confirm,
+                    versions.size
+                ) + recycleBinDisabledHint()
+            )
+            positiveButton(if (currentIsNewest) R.string.merge else R.string.overwrite_merge) {
+                saveSource(
+                    getSource(),
+                    mergeAwayUrls = versions.map { it.sourceUrl },
+                    onMerged = { count ->
+                        if (count > 0) {
+                            toastOnUi(getString(R.string.same_site_merge_done, count))
+                        }
+                    }
+                )
+            }
+            negativeButton(R.string.cancel)
+            neutralButton(R.string.view_existing_source) {
+                viewLocalVersions(versions) {
+                    showMergeSameSiteAlert(getSource(), versions)
+                }
+            }
+        }
+    }
+
+    /**
+     * 打开本地已有书源给用户查看比较，返回后继续 [onReturn]。
+     *
+     * 本页是 singleTask，再启动一个编辑页只会把新 Intent 交给当前实例，所以：
+     * 普通书源在页内切换成「查看本地版本」（见 [showExistingSource]）；
+     * 单文件 JS 书源没有规则表单，直接进代码编辑页。
+     */
+    private fun viewLocalVersions(versions: List<SourceVersion>, onReturn: () -> Unit) {
+        if (versions.size > 1) {
+            val names: List<CharSequence> = versions.map { "${it.sourceName} ${it.sourceUrl}" }
+            alert(R.string.view_existing_source) {
+                items(names) { _, index ->
+                    viewLocalVersions(listOf(versions[index]), onReturn)
+                }
+            }
+            return
+        }
+        val sourceUrl = versions.singleOrNull()?.sourceUrl ?: return
+        viewModel.execute { viewModel.findByUrl(sourceUrl) }
+            .onSuccess { existing ->
+                if (isFinishing || isDestroyed) return@onSuccess
+                when {
+                    // 查看期间本地书源已被删除：没什么可看的，直接回到之前的流程
+                    existing == null -> onReturn()
+                    !existing.mainJs.isNullOrBlank() -> {
+                        afterViewingExisting = onReturn
+                        viewJsSourceLauncher.launch {
+                            putExtra(CodeEditActivity.EXTRA_JS_SOURCE_URL, sourceUrl)
+                        }
+                    }
+                    else -> showExistingSource(existing, onReturn)
+                }
+            }
+            .onError {
+                if (isFinishing || isDestroyed) return@onError
+                toastOnUi(it.localizedMessage)
+            }
+    }
+
+    /**
+     * 在本页内切到本地版本给用户查看。
+     *
+     * 编辑页是 singleTask，不能再开一个实例，所以把当前表单存成快照、页内换成本地版本；
+     * 这期间表单里是本地版本的内容，所有保存入口都被拦住（见菜单处理），
+     * 按返回时用快照恢复，并继续 [onReturn]。
+     */
+    private fun showExistingSource(existing: BookSource, onReturn: () -> Unit) {
+        compareSnapshot = getSource()
+        afterViewingExisting = onReturn
+        subtitleBeforeViewing = binding.titleBar.subtitle
+        binding.titleBar.subtitle = getString(R.string.viewing_existing_source_title)
+        toastOnUi(R.string.viewing_existing_source_hint)
+        upSourceView(existing)
+    }
+
+    private fun exitViewingExistingSource() {
+        val snapshot = compareSnapshot ?: return
+        compareSnapshot = null
+        binding.titleBar.subtitle = subtitleBeforeViewing
+        upSourceView(snapshot)
+        resumeAfterViewingExisting()
+    }
+
+    /** 结束查看本地版本，继续之前被打断的流程 */
+    private fun resumeAfterViewingExisting() {
+        val resume = afterViewingExisting
+        afterViewingExisting = null
+        resume?.invoke()
+    }
+
+    /** 待保存版本的更新时间：表单是导入来的用导入版本的时间，否则用当前书源自己记录的时间 */
+    private fun incomingUpdateTime(source: BookSource): Long =
+        viewModel.importedUpdateTime ?: source.lastUpdateTime
+
+    /** 更新时间为 0 表示该书源从未记录过更新时间 */
+    private fun formatUpdateTime(time: Long): String =
+        if (time <= 0) {
+            getString(R.string.source_version_time_unknown)
+        } else {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(time))
+        }
+
+    private fun relationLabel(relation: SourceVersionRelation): Int = when (relation) {
+        SourceVersionRelation.NEWER -> R.string.version_current_newer
+        SourceVersionRelation.OLDER -> R.string.version_local_newer
+        SourceVersionRelation.SAME -> R.string.version_same_time
+        SourceVersionRelation.UNKNOWN -> R.string.version_undecided
+    }
+
+    // 回收站停用时覆盖或合并等于永久丢弃，弹窗补不可恢复提醒
+    private fun recycleBinDisabledHint(): String =
+        if (AppConfig.sourceRecycleBinEnabled) "" else
+            "\n\n" + getString(R.string.overwrite_irrecoverable_hint)
+
+    private fun BookSource.toVersion() = SourceVersion(bookSourceUrl, bookSourceName, lastUpdateTime)
+
+    /** 粘贴/扫码导入的书源填入表单，并记下导入版本的更新时间，保存时据此判断新旧 */
+    private fun upImportedSource(source: BookSource) {
+        viewModel.importedUpdateTime = source.lastUpdateTime
+        upSourceView(source)
     }
 
     /**
@@ -921,7 +1208,9 @@ class BookSourceEditActivity :
      */
     private fun performSave(
         source: BookSource,
-        onSuccess: ((BookSource) -> Unit)? = null
+        onSuccess: ((BookSource) -> Unit)? = null,
+        mergeAwayUrls: List<String> = emptyList(),
+        onMerged: ((Int) -> Unit)? = null,
     ) {
         pendingSaveCount++
         // 每次保存只结算一次：成功回调与 finally 都会走 settle，
@@ -935,12 +1224,12 @@ class BookSourceEditActivity :
                 onSuccess?.invoke(savedSource)
             }
         }
-        viewModel.save(source, { settle(null) }) { savedSource ->
+        viewModel.save(source, { settle(null) }, { savedSource ->
             // 修复竞态：Coroutine 的 onSuccess 先于 onFinally 执行，
             // 若不在此先扣减计数，onSuccess 内触发的 finish() 会被守卫拦截，
             // 导致保存成功后 Activity 不退出。
             settle(savedSource)
-        }
+        }, mergeAwayUrls, onMerged)
     }
 
     /**
