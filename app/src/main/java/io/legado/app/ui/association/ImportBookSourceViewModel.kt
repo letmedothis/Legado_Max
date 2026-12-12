@@ -31,6 +31,7 @@ import io.legado.app.utils.inputStream
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isUri
 import io.legado.app.utils.splitNotBlank
+import io.legado.app.utils.toastOnUi
 import java.io.StringReader
 
 /** 导入列表里一条书源相对本地书源的状态，决定条目上的文字提示 */
