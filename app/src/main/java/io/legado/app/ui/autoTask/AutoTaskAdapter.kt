@@ -38,7 +38,12 @@ class AutoTaskAdapter(context: Context, private val callBack: CallBack) :
         }
 
         override fun areContentsTheSame(oldItem: AutoTaskRule, newItem: AutoTaskRule): Boolean {
-            return oldItem == newItem
+            // 只比较列表项展示的字段；sortOrder 只决定位置，参与比对会让排序保存后整行重绘闪动
+            return oldItem.name == newItem.name &&
+                oldItem.enable == newItem.enable &&
+                oldItem.cron == newItem.cron &&
+                oldItem.lastRunAt == newItem.lastRunAt &&
+                oldItem.lastError == newItem.lastError
         }
 
         override fun getChangePayload(oldItem: AutoTaskRule, newItem: AutoTaskRule): Any? {

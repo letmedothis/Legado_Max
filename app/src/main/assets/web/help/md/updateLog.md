@@ -24,6 +24,10 @@
 - [Github分支GEd520](https://github.com/GEd520/legados)
 - [Github分支Suml-1](https://github.com/Suml-1/Legado_Max)
 
+**2026/12/13**
+
+- feat(定时任务): 任务列表支持长按拖动排序，新建任务仍默认排在最后。
+
 **2026/12/12**
 
 - feat(书源): 保存时按更新时间判断新旧，导入的新版直接覆盖旧版；地址重复的弹窗显示两边更新时间，并可查看本地版本比较。

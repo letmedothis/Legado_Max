@@ -107,6 +107,11 @@ class AutoTaskViewModel(application: Application) : BaseViewModel(application) {
         if (items.isEmpty()) return
         execute {
             AutoTask.reorder(items)
+            // 回推落库后的顺序：否则页面缓存的仍是旧顺序，搜索条件变化时会按旧顺序重建列表，
+            // 下一次拖动还会把旧顺序写回数据库
+            AutoTask.getRules()
+        }.onSuccess {
+            _rulesFlow.value = it
         }
     }
 

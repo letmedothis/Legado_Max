@@ -138,6 +138,8 @@ class AutoTaskActivity : VMBaseActivity<ActivityAutoTaskBinding, AutoTaskViewMod
         recyclerView.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this@AutoTaskActivity)
         recyclerView.adapter = adapter
         dragSelectTouchHelper.attachToRecyclerView(recyclerView)
+        // 长按拖动排序；ItemTouchCallback 默认关闭拖拽，需与其余排序列表页一样显式打开
+        itemTouchCallback.isCanDrag = true
         ItemTouchHelper(itemTouchCallback).attachToRecyclerView(recyclerView)
     }
 
