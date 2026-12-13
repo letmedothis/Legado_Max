@@ -40,7 +40,7 @@ class FilteredOrderTest {
     fun `回填的是完整列表里的最新条目而不是拖动列表里的旧条目`() {
         val all = listOf(Rule("a", 0), Rule("b", 1), Rule("c", 2))
         // 列表页持有的还是上次读取的旧对象，拖动后顺序为 c、a
-        val stale = listOf(Rule("a", 9), Rule("c", 9))
+        val stale = listOf(Rule("c", 9), Rule("a", 9))
         val merged = mergeFilteredOrder(all, stale) { it.id }
         assertEquals(listOf("c", "b", "a"), merged.map { it.id })
         assertEquals(listOf(2, 1, 0), merged.map { it.sortOrder })
