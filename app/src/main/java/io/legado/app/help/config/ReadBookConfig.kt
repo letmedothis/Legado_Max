@@ -1,5 +1,8 @@
 package io.legado.app.help.config
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -43,6 +46,9 @@ import androidx.core.graphics.drawable.toDrawable
 object ReadBookConfig {
     const val configFileName = "readConfig.json"
     const val shareConfigFileName = "shareReadConfig.json"
+    private const val BG_SAMPLE_WIDTH = 64
+    private const val BG_SAMPLE_TOP_END_PERCENT = 9
+    private const val BG_SAMPLE_BOTTOM_START_PERCENT = 90
     val configFilePath = FileUtils.getPath(appCtx.filesDir, configFileName)
     val shareConfigFilePath = FileUtils.getPath(appCtx.filesDir, shareConfigFileName)
     val configList: ArrayList<Config> = arrayListOf()
@@ -58,7 +64,12 @@ object ReadBookConfig {
 
     var isComic: Boolean = false
     var bg: Drawable? = null
+    /** 背景整体平均色，用于背景垫底、导航栏透明时的兜底与放大镜等 */
     var bgMeanColor: Int = 0
+    /** 背景顶部 10% 的平均色，状态栏直接压在阅读背景上（底部弹窗打开）时按它判定图标深浅 */
+    var bgTopMeanColor: Int = 0
+    /** 背景底部 10% 的平均色，导航栏图标按它判定 */
+    var bgBottomMeanColor: Int = 0
     val textColor: Int get() = durConfig.curTextColor()
     val textAccentColor: Int get() = durConfig.curTextAccentColor()
 
@@ -116,10 +127,17 @@ object ReadBookConfig {
 
     fun upBg(width: Int, height: Int) {
         val drawable = durConfig.curBgDrawable(width, height)
-        if (drawable is BitmapDrawable && drawable.bitmap != null) {
-            bgMeanColor = drawable.bitmap.getMeanColor()
-        } else if (drawable is ColorDrawable) {
-            bgMeanColor = drawable.color
+        if (drawable is ColorDrawable) {
+            val color = drawable.color
+            bgMeanColor = color
+            bgTopMeanColor = color
+            bgBottomMeanColor = color
+        } else {
+            sampleBgColors(drawable, width, height)?.let {
+                bgMeanColor = it.first
+                bgTopMeanColor = it.second
+                bgBottomMeanColor = it.third
+            }
         }
         val tmp = bg
         bg = drawable
@@ -127,6 +145,62 @@ object ReadBookConfig {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 tmp.bitmap?.recycle()
             }
+        }
+    }
+
+    /**
+     * 按实际目标尺寸把背景 Drawable 绘到小尺寸采样位图上，再取整体、顶部、底部的平均色。
+     *
+     * 不能只处理 BitmapDrawable：九宫格 Drawable 没有公开的位图入口，取不到位图就会一直
+     * 沿用上一次背景的平均色；另外 BitmapDrawable 需要带上颜色滤镜（墨水屏灰阶）才是真实
+     * 显示色。采样前临时恢复不透明，背景透明度由 bgAlpha 另行叠加，不参与取色。
+     */
+    private fun sampleBgColors(
+        drawable: Drawable,
+        width: Int,
+        height: Int
+    ): Triple<Int, Int, Int>? {
+        val drawWidth = if (width > 0) width else drawable.intrinsicWidth
+        val drawHeight = if (height > 0) height else drawable.intrinsicHeight
+        if (drawWidth <= 0 || drawHeight <= 0) return null
+        val sampleWidth = BG_SAMPLE_WIDTH
+        val sampleHeight =
+            (sampleWidth.toLong() * drawHeight / drawWidth).toInt().coerceIn(16, 256)
+        val bitmap = try {
+            Bitmap.createBitmap(sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
+        } catch (e: Exception) {
+            e.printOnDebug()
+            return null
+        } catch (e: OutOfMemoryError) {
+            e.printOnDebug()
+            return null
+        }
+        val oldBounds = Rect(drawable.bounds)
+        val oldAlpha = drawable.alpha
+        return try {
+            drawable.alpha = 255
+            drawable.setBounds(0, 0, drawWidth, drawHeight)
+            val canvas = Canvas(bitmap)
+            canvas.scale(
+                sampleWidth.toFloat() / drawWidth,
+                sampleHeight.toFloat() / drawHeight
+            )
+            drawable.draw(canvas)
+            Triple(
+                bitmap.getMeanColor(),
+                bitmap.getMeanColor(0, BG_SAMPLE_TOP_END_PERCENT),
+                bitmap.getMeanColor(BG_SAMPLE_BOTTOM_START_PERCENT, 99)
+            )
+        } catch (e: Exception) {
+            e.printOnDebug()
+            null
+        } catch (e: OutOfMemoryError) {
+            e.printOnDebug()
+            null
+        } finally {
+            drawable.alpha = oldAlpha
+            drawable.bounds = oldBounds
+            bitmap.recycle()
         }
     }
 

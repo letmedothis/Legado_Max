@@ -184,18 +184,10 @@ abstract class BaseReadBookActivity :
         }
         upSystemUiVisibilityO(isInMultiWindow, toolBarHide)
         if (toolBarHide) {
-            // 正文模式：状态栏浮在阅读背景上，图标深浅按阅读背景的实际平均亮度判定，
-            // 而不是只认阅读主题里那个手动开关——"浅色背景图 + 未勾选深色状态栏图标"这种组合
-            // 会让时间与电量在浅色背景上看不见。均色算不出来（bgMeanColor == 0，见
-            // ReadBookConfig.upBg）时再回退开关
-            val bgMeanColor = ReadBookConfig.bgMeanColor
-            setLightStatusBar(
-                if (bgMeanColor == 0) {
-                    ReadBookConfig.durConfig.curStatusIconDark()
-                } else {
-                    ColorUtils.isColorLight(bgMeanColor)
-                },
-            )
+            // 正文模式：状态栏浮在阅读背景上，图标深浅由阅读主题的「深色状态栏图标」开关决定。
+            // 不能改成按背景平均色自动判定——那会让这个开关形同虚设，用户开启/关闭后看不到变化。
+            // 背景平均色仍用于背景垫底、导航栏与菜单态状态栏取色，见 ReadBookConfig.upBg。
+            setLightStatusBar(ReadBookConfig.durConfig.curStatusIconDark())
         } else {
             // 菜单显示时状态栏区域被阅读菜单顶栏的底色覆盖，按它判定图标深浅。规则与
             // ReadMenu.initView 给顶栏设背景时一致：沉浸式（跟随阅读背景）用阅读背景色，
@@ -204,7 +196,7 @@ abstract class BaseReadBookActivity :
             val menuTitleBgColor = if (useBgMeanColor
                 || (AppConfig.readBarStyleFollowPage && ReadBookConfig.durConfig.curBgType() == 0)
             ) {
-                ReadBookConfig.bgMeanColor
+                ReadBookConfig.bgTopMeanColor
             } else {
                 primaryColor
             }
@@ -242,7 +234,7 @@ abstract class BaseReadBookActivity :
             binding.searchMenu.bottomMenuVisible -> super.upNavigationBarColor()
             bottomDialog > 0 -> super.upNavigationBarColor()
             !AppConfig.immNavigationBar -> super.upNavigationBarColor()
-            else -> setNavigationBarColorAuto(ReadBookConfig.bgMeanColor, transparent = true)
+            else -> setNavigationBarColorAuto(ReadBookConfig.bgBottomMeanColor, transparent = true)
         }
     }
 

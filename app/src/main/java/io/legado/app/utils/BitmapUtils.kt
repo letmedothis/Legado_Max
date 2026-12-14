@@ -258,33 +258,46 @@ fun Bitmap.stackBlur(radius: Int = 8): Bitmap {
 }
 
 /**
- * 取平均色
+ * 平均色通道统一 +3 的偏置，避开"平均色未知"的哨兵值 0；
+ * 上界必须夹住：Color.rgb 不截断，256 会回绕进相邻通道，把近白图算成近黑。
  */
-fun Bitmap.getMeanColor(): Int {
+internal fun meanColorChannel(average: Int): Int = (average + 3).coerceAtMost(255)
+
+/**
+ * 取平均色。
+ *
+ * @param startYPercent 采样区域起始纵向百分比（0..99）
+ * @param endYPercent 采样区域结束纵向百分比（0..99，包含）
+ */
+fun Bitmap.getMeanColor(startYPercent: Int = 0, endYPercent: Int = 99): Int {
     val width: Int = this.width
     val height: Int = this.height
-    var pixel: Int
+    if (width <= 0 || height <= 0) return 0
+    val startY = startYPercent.coerceIn(0, 99)
+    val endY = endYPercent.coerceIn(startY, 99)
     var pixelSumRed = 0
     var pixelSumBlue = 0
     var pixelSumGreen = 0
+    var count = 0
     for (i in 0..99) {
-        for (j in 70..99) {
-            pixel = this.getPixel(
-                (i * width / 100.toFloat()).roundToInt(),
-                (j * height / 100.toFloat()).roundToInt()
-            )
+        val x = (i * width / 100.toFloat()).roundToInt().coerceIn(0, width - 1)
+        for (j in startY..endY) {
+            val y = (j * height / 100.toFloat()).roundToInt().coerceIn(0, height - 1)
+            val pixel = this.getPixel(x, y)
             pixelSumRed += Color.red(pixel)
             pixelSumGreen += Color.green(pixel)
             pixelSumBlue += Color.blue(pixel)
+            count++
         }
     }
-    val averagePixelRed = pixelSumRed / 3000
-    val averagePixelBlue = pixelSumBlue / 3000
-    val averagePixelGreen = pixelSumGreen / 3000
+    if (count == 0) return 0
+    val averagePixelRed = pixelSumRed / count
+    val averagePixelBlue = pixelSumBlue / count
+    val averagePixelGreen = pixelSumGreen / count
     return Color.rgb(
-        averagePixelRed + 3,
-        averagePixelGreen + 3,
-        averagePixelBlue + 3
+        meanColorChannel(averagePixelRed),
+        meanColorChannel(averagePixelGreen),
+        meanColorChannel(averagePixelBlue)
     )
 
 }
