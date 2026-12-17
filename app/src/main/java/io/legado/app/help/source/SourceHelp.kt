@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import io.legado.app.constant.EventBus
 import io.legado.app.constant.SourceType
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BaseSource
@@ -21,6 +22,7 @@ import io.legado.app.service.VideoPlayService
 import io.legado.app.ui.video.VideoPlayerActivity
 import io.legado.app.utils.EncoderUtils
 import io.legado.app.utils.NetworkUtils
+import io.legado.app.utils.postEvent
 import io.legado.app.utils.splitNotBlank
 import io.legado.app.utils.startActivity
 import io.legado.app.utils.toastOnUi
@@ -105,6 +107,8 @@ object SourceHelp {
         appCtx.removePref("${PreferKey.exploreShowPreload}_${key}")
         // 清理跳转确认记忆
         OpenUrlConfirmMemory.forget(appCtx, key)
+        // 书源库变化通知：书单导入的无匹配占位书据此自动补全
+        postEvent(EventBus.BOOK_SOURCE_LIBRARY_CHANGED, "")
     }
 
     fun deleteBookSource(key: String) {
@@ -179,7 +183,11 @@ object SourceHelp {
 
     fun enableSource(key: String, @SourceType.Type type: Int, enable: Boolean) {
         when (type) {
-            SourceType.book -> appDb.bookSourceDao.enable(key, enable)
+            SourceType.book -> {
+                appDb.bookSourceDao.enable(key, enable)
+                // 书源启停影响可用书源集合：通知占位书自动补全
+                postEvent(EventBus.BOOK_SOURCE_LIBRARY_CHANGED, "")
+            }
             SourceType.rss -> appDb.rssSourceDao.enable(key, enable)
         }
     }
@@ -205,6 +213,8 @@ object SourceHelp {
         }
         bookSourcesGroup[false]?.let {
             appDb.bookSourceDao.insert(*it.toTypedArray())
+            // 书源库变化通知：书单导入的无匹配占位书据此自动补全
+            postEvent(EventBus.BOOK_SOURCE_LIBRARY_CHANGED, "")
         }
         Coroutine.async {
             adjustSortNumber()

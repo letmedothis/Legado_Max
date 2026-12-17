@@ -445,6 +445,13 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefBoolean(PreferKey.showBookshelfTagBar, value)
         }
 
+    /** 上次占位书自动补全时的书源库签名（书源库无变化时跳过重扫，见 BookshelfViewModel） */
+    var unmatchedRematchSignature: Long
+        get() = appCtx.getPrefLong(PreferKey.unmatchedRematchSignature)
+        set(value) {
+            appCtx.putPrefLong(PreferKey.unmatchedRematchSignature, value)
+        }
+
     /**
      * 书架每个分组配置的标签列表。
      * key = groupId, value = 标签名列表

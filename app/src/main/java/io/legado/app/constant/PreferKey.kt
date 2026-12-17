@@ -420,4 +420,7 @@ object PreferKey {
 
     /** 被关闭的智能标签规则 id 集合（黑名单，未记录即开启） */
     const val smartTagsDisabledRules = "smartTagsDisabledRules"
+
+    /** 上次占位书自动补全时的书源库签名（书源库无变化时跳过重扫） */
+    const val unmatchedRematchSignature = "unmatchedRematchSignature"
 }

@@ -446,6 +446,10 @@ data class Book(
         )
     }
 
+    /** 是否为书单导入时无匹配书源的占位书籍：来源置空 + bookUrl 占位前缀（见 help/book/BookshelfImport） */
+    val isUnmatchedPlaceholder: Boolean
+        get() = origin.isEmpty() && bookUrl.startsWith(unmatchedTag)
+
     fun save() {
         if (appDb.bookDao.has(bookUrl)) {
             appDb.bookDao.update(this)
@@ -472,6 +476,9 @@ data class Book(
         const val imgStyleFull = "FULL"
         const val imgStyleText = "TEXT"
         const val imgStyleSingle = "SINGLE"
+
+        /** 书单导入占位书的 bookUrl 前缀（见 help/book/BookshelfImport） */
+        const val unmatchedTag = "unmatched::"
     }
 
     @Parcelize

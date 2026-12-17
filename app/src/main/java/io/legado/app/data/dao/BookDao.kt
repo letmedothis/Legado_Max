@@ -499,6 +499,10 @@ interface BookDao {
     @Query("select exists(select 1 from books where name = :name and author = :author)")
     fun has(name: String, author: String): Boolean
 
+    /** 书单导入的无匹配占位书（origin 置空 + bookUrl 占位前缀，见 help/book/BookshelfImport） */
+    @Query("select * from books where origin = '' and bookUrl like '${Book.unmatchedTag}%'")
+    fun unmatchedPlaceholderBooks(): List<Book>
+
     @Query(
         """select exists(select 1 from books where type & ${BookType.local} > 0
         and (originName = :fileName or (origin != '${BookType.localTag}' and origin like '%' || :fileName)))""",

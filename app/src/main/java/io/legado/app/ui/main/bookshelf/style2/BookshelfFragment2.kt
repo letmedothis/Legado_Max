@@ -22,6 +22,7 @@ import io.legado.app.data.entities.BookGroup
 import io.legado.app.databinding.FragmentBookshelf2Binding
 import io.legado.app.help.book.BookTagManagement
 import io.legado.app.help.book.BookTagMatcher
+import io.legado.app.help.book.isUnmatchedPlaceholder
 import io.legado.app.help.book.toSmartTagSnapshot
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.theme.accentColor
@@ -171,6 +172,14 @@ class BookshelfFragment2() :
         initBooksData()
     }
 
+    /** 跳转到指定分组文件夹（导入汇总的「无匹配」分组入口） */
+    override fun selectGroup(groupId: Long) {
+        if (bookGroups.any { it.groupId == groupId }) {
+            this.groupId = groupId
+            initBooksData()
+        }
+    }
+
     private fun initBooksData() {
         if (groupId == BookGroup.IdRoot) {
             // 退出到主书架：标签栏数据态先复位，显隐推迟到列表提交同帧收起，
@@ -304,7 +313,15 @@ class BookshelfFragment2() :
 
     private fun onEntryClick(entry: BookshelfEntry) {
         when (entry) {
-            is BookshelfBookEntry -> startActivityForBook(entry.book.display.toMinimalBook())
+            is BookshelfBookEntry -> {
+                val book = entry.book.display.toMinimalBook()
+                if (book.isUnmatchedPlaceholder) {
+                    // 占位书无源可读：跳搜索页预填书名手动补全
+                    SearchActivity.start(requireContext(), book.name)
+                    return
+                }
+                startActivityForBook(book)
+            }
 
             is BookshelfFolderEntry -> {
                 groupId = entry.folder.groupId

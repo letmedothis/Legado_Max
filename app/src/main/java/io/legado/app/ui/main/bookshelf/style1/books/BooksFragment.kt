@@ -24,10 +24,12 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.databinding.FragmentBooksBinding
 import io.legado.app.help.book.BookTagMatcher
+import io.legado.app.help.book.isUnmatchedPlaceholder
 import io.legado.app.help.book.toSmartTagSnapshot
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.ui.book.info.BookInfoActivity
+import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.main.MainViewModel
 import io.legado.app.ui.main.bookshelf.compose.BookshelfBookItem
@@ -278,7 +280,13 @@ class BooksFragment() : BaseFragment(R.layout.fragment_books) {
     }
 
     private fun onBookClick(bookItem: BookshelfBookItem) {
-        startActivityForBook(bookItem.display.toMinimalBook())
+        val book = bookItem.display.toMinimalBook()
+        if (book.isUnmatchedPlaceholder) {
+            // 占位书无源可读：跳搜索页预填书名手动补全
+            SearchActivity.start(requireContext(), book.name)
+            return
+        }
+        startActivityForBook(book)
     }
 
     private fun onBookLongClick(bookItem: BookshelfBookItem) {

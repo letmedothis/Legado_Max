@@ -1172,6 +1172,13 @@
     <string name="export_bookshelf">导出书单</string>
     <string name="export_to_clipboard">导出JSON到剪贴板</string>
     <string name="import_bookshelf">导入书单</string>
+    <string name="importing_count">导入中... (%1$d)</string>
+    <string name="import_summary_imported">成功导入 %1$d 本</string>
+    <string name="import_summary_unmatched">其中 %1$d 本暂无可用书源，已占位保留</string>
+    <string name="import_summary_exists">%1$d 本已在书架或重复</string>
+    <string name="import_summary_invalid">%1$d 本条目无效（缺少书名）</string>
+    <string name="import_summary_view_unmatched">查看无匹配</string>
+    <string name="unmatched_rematch_done">已自动补全 %1$d 本占位书籍</string>
     <string name="pre_download">向后预下载</string>
     <string name="pre_download_m">向后预下载%d页</string>
     <string name="pre_download_s">向后预先下载 %s 章正文</string>

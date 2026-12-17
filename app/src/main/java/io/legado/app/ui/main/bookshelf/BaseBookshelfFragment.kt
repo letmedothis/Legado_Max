@@ -16,6 +16,7 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.databinding.DialogBookshelfConfigBinding
 import io.legado.app.databinding.DialogEditTextBinding
+import io.legado.app.help.book.ImportSummary
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.ui.about.AppLogDialog
@@ -32,6 +33,7 @@ import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.ui.widget.number.NumberPickerDialog
 import io.legado.app.utils.checkByIndex
 import io.legado.app.utils.getCheckedIndex
+import io.legado.app.utils.observeEvent
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.readText
 import io.legado.app.help.ExportResultHandler
@@ -88,6 +90,7 @@ abstract class BaseBookshelfFragment(layoutId: Int) :
         WaitDialog(requireContext()).apply {
             setOnCancelListener {
                 viewModel.addBookJob?.cancel()
+                viewModel.importJob?.cancel()
             }
         }
     }
@@ -148,13 +151,62 @@ abstract class BaseBookshelfFragment(layoutId: Int) :
 
     abstract fun upSort()
 
-    /** 观察LiveBus事件，处理添加书籍进度更新 */
+    /** 跳转到指定分组（导入汇总的「无匹配」分组入口）；分组不存在时忽略 */
+    abstract fun selectGroup(groupId: Long)
+
+    /** 观察LiveBus事件，处理添加/导入进度、导入汇总与书源库变化（占位书自动补全） */
     override fun observeLiveBus() {
         viewModel.addBookProgressLiveData.observe(this) { count ->
             if (count < 0) {
                 waitDialog.dismiss()
             } else {
                 waitDialog.setText("添加中... ($count)")
+            }
+        }
+        viewModel.importProgressLiveData.observe(this) { count ->
+            if (count < 0) {
+                waitDialog.dismiss()
+            } else {
+                waitDialog.setText(getString(R.string.importing_count, count))
+                if (!waitDialog.isShowing) {
+                    waitDialog.show()
+                }
+            }
+        }
+        viewModel.importResultLiveData.observe(this) { summary ->
+            if (summary != null) {
+                viewModel.importResultLiveData.value = null
+                showImportSummaryDialog(summary)
+            }
+        }
+        observeEvent<String>(EventBus.BOOK_SOURCE_LIBRARY_CHANGED) {
+            viewModel.onSourceLibraryChanged()
+        }
+    }
+
+    /** 展示书单导入汇总；有占位书时提供「无匹配」分组入口 */
+    private fun showImportSummaryDialog(summary: ImportSummary) {
+        val message = buildString {
+            append(getString(R.string.import_summary_imported, summary.imported))
+            if (summary.unmatchedTotal > 0) {
+                append("\n").append(getString(R.string.import_summary_unmatched, summary.unmatchedTotal))
+            }
+            if (summary.exists > 0) {
+                append("\n").append(getString(R.string.import_summary_exists, summary.exists))
+            }
+            if (summary.invalid > 0) {
+                append("\n").append(getString(R.string.import_summary_invalid, summary.invalid))
+            }
+        }
+        alert(titleResource = R.string.import_bookshelf) {
+            setMessage(message)
+            if (summary.unmatchedTotal > 0) {
+                positiveButton(R.string.import_summary_view_unmatched) {
+                    summary.unmatchedGroupId?.let { selectGroup(it) }
+                }
+                negativeButton(android.R.string.ok)
+            } else {
+                okButton()
             }
         }
     }

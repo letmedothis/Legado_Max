@@ -25,6 +25,7 @@ object EventBus {
     const val UP_BOOKSHELF = "upBookToc"                    // 书籍目录更新
     const val BOOKSHELF_REFRESH = "bookshelfRefresh"        // 书架列表刷新
     const val SOURCE_CHANGED = "sourceChanged"              // 书源变更
+    const val BOOK_SOURCE_LIBRARY_CHANGED = "bookSourceLibraryChanged" // 书源库增删/启停变化（书单占位书自动补全），payload: String("")
     const val REFRESH_BOOK_INFO = "refreshBookInfo"         // 刷新书籍信息
     const val REFRESH_BOOK_CONTENT = "refreshBookContent"   // 刷新书籍内容
     const val REFRESH_BOOK_TOC = "refreshBookToc"           // 刷新书籍目录

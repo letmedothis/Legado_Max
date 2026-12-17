@@ -283,6 +283,21 @@ class BookshelfFragment1() :
         adapter.notifyDataSetChanged()
     }
 
+    /** 跳转到指定分组 Tab（导入汇总的「无匹配」分组入口） */
+    override fun selectGroup(groupId: Long) {
+        val position = bookGroups.indexOfFirst { it.groupId == groupId }
+        if (position < 0) return
+        currentPosition = position
+        binding.viewPagerBookshelf.setCurrentItem(position, false)
+        if (AppConfig.dropdownSelectGroup) {
+            AppConfig.saveTabPosition = position
+            updateTitleSelect()
+            loadTagBar()
+        } else {
+            selectLastTab(position)
+        }
+    }
+
     private fun updateTitleSelect() {
         if (bookGroups.isNotEmpty()) {
             val position = currentPosition.coerceIn(0, bookGroups.size - 1)

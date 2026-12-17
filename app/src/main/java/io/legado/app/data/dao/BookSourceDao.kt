@@ -277,6 +277,10 @@ interface BookSourceDao {
     @Query("select count(*) from book_sources")
     fun allCount(): Int
 
+    /** 书源库最新更新时间，配合 allCount 组成书源库签名（见 BookshelfImportRepository） */
+    @Query("select max(lastUpdateTime) from book_sources")
+    fun maxLastUpdateTime(): Long?
+
     @Query("SELECT EXISTS(select 1 from book_sources where bookSourceUrl = :key)")
     fun has(key: String): Boolean
 

@@ -1175,6 +1175,13 @@
     <string name="export_bookshelf">Export the list of books</string>
     <string name="export_to_clipboard">Export JSON to clipboard</string>
     <string name="import_bookshelf">Import the list of books</string>
+    <string name="importing_count">Importing... (%1$d)</string>
+    <string name="import_summary_imported">Imported %1$d books</string>
+    <string name="import_summary_unmatched">%1$d books have no available source, kept as placeholders</string>
+    <string name="import_summary_exists">%1$d books already on bookshelf or duplicated</string>
+    <string name="import_summary_invalid">%1$d invalid entries (missing name)</string>
+    <string name="import_summary_view_unmatched">View unmatched</string>
+    <string name="unmatched_rematch_done">Auto matched %1$d placeholder books</string>
     <string name="pre_download">Download in advance</string>
     <string name="pre_download_m">Pre-download %d pages</string>
     <string name="pre_download_s">Download %s chapters in advance</string>

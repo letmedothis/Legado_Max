@@ -10,7 +10,15 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
+import io.legado.app.data.repository.BookshelfImportRepository
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.book.BookshelfImportEntry
+import io.legado.app.help.book.ImportOutcome
+import io.legado.app.help.book.ImportSummary
+import io.legado.app.help.book.UnmatchedPlaceholder
+import io.legado.app.help.book.distinctEntries
+import io.legado.app.help.book.isUnmatchedPlaceholder
+import io.legado.app.help.book.toImportSummary
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.http.decompressed
@@ -26,13 +34,16 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isJsonArray
-import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 书架ViewModel
@@ -43,6 +54,18 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
     val addBookProgressLiveData = MutableLiveData(-1)
     /** 添加书籍的协程任务 */
     var addBookJob: Coroutine<*>? = null
+    /** 书单导入进度LiveData，-1表示结束 */
+    val importProgressLiveData = MutableLiveData(-1)
+    /** 书单导入汇总LiveData，界面展示一次后置空避免重复弹窗 */
+    val importResultLiveData = MutableLiveData<ImportSummary?>()
+    /** 书单导入的协程任务 */
+    var importJob: Coroutine<*>? = null
+    /** 占位书自动补全的协程任务（防抖用） */
+    private var rematchJob: Coroutine<*>? = null
+
+    private val importRepository = BookshelfImportRepository(
+        appDb.bookDao, appDb.bookGroupDao, appDb.bookSourceDao,
+    )
 
     /**
      * 通过URL添加书籍
@@ -201,40 +224,174 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
 
     /**
      * 通过JSON导入书籍到书架
-     * 解析JSON数组，根据书名和作者搜索匹配书籍并添加到书架
-     * 会跳过已存在的书籍（根据书名和作者判断）
+     * 解析JSON数组，按书名+作者在启用书源中精确匹配：
+     * 匹配成功直接落库；无匹配书源的以占位书落库并归入「无匹配」分组，不静默丢弃；
+     * 已在书架的实书跳过，已有占位的现场重搜（命中即原位升级）。
+     * 全部处理完成后经 [importResultLiveData] 发出汇总，由界面弹窗展示（不再逐本弹错误）。
      * @param json JSON格式的书籍列表
      * @param groupId 导入后添加到指定分组，0表示不分组
      */
     private fun importBookshelfByJson(json: String, groupId: Long) {
-        execute {
-            val bookSourceParts = appDb.bookSourceDao.allEnabledPart
+        importJob = execute {
+            val entries = GSON.fromJsonArray<Map<String, String?>>(json).getOrThrow().map { bookInfo ->
+                BookshelfImportEntry(
+                    name = bookInfo["name"] ?: "",
+                    author = bookInfo["author"] ?: "",
+                    intro = bookInfo["intro"],
+                )
+            }
+            val (uniqueEntries, duplicateCount) = entries.distinctEntries()
+            val sources = importRepository.enabledSourceParts()
             val semaphore = Semaphore(AppConfig.threadCount)
-            GSON.fromJsonArray<Map<String, String?>>(json).getOrThrow().forEach { bookInfo ->
-                val name = bookInfo["name"] ?: ""
-                val author = bookInfo["author"] ?: ""
-                if (name.isEmpty() || appDb.bookDao.has(name, author)) {
-                    return@forEach
-                }
-                semaphore.withPermit {
-                    WebBook.preciseSearch(
-                        this, bookSourceParts, name, author,
-                        semaphore = semaphore
-                    ).onSuccess {
-                        val book = it.first
-                        if (groupId > 0) {
-                            book.group = groupId
-                        }
-                        book.save()
-                    }.onError { e ->
-                        context.toastOnUi(e.localizedMessage)
+            val processed = AtomicInteger(0)
+            val outcomes = uniqueEntries.map { entry ->
+                async {
+                    semaphore.withPermit {
+                        val outcome = importOneEntry(entry, sources, groupId)
+                        importProgressLiveData.postValue(processed.incrementAndGet())
+                        outcome
                     }
                 }
+            }.awaitAll()
+            finalizeImport(outcomes, duplicateCount)
+        }.onStart {
+            importProgressLiveData.postValue(0)
+        }.onSuccess { summary ->
+            importResultLiveData.postValue(summary)
+            AppLog.put(
+                "书单导入完成：共${summary.total}本，导入${summary.imported}，" +
+                    "占位${summary.unmatchedTotal}，已在书架${summary.exists}，无效${summary.invalid}"
+            )
+        }.onError {
+            context.toastOnUi("书单导入失败\n${it.localizedMessage ?: "ERROR"}")
+        }.onFinally {
+            importProgressLiveData.postValue(-1)
+        }
+    }
+
+    /**
+     * 处理单条书单条目：已在书架→跳过；匹配到书源→落库/待升级；无匹配→新建或保持占位
+     */
+    private suspend fun importOneEntry(
+        entry: BookshelfImportEntry,
+        sources: List<BookSourcePart>,
+        groupId: Long,
+    ): ImportOutcome {
+        if (entry.name.isEmpty()) return ImportOutcome.Invalid
+        val existing = importRepository.findBook(entry.name, entry.author)
+        if (existing != null && !existing.isUnmatchedPlaceholder) {
+            return ImportOutcome.Exists
+        }
+        val matched = findMatchedBook(sources, entry.name, entry.author)
+        return when {
+            matched == null ->
+                if (existing == null) ImportOutcome.PlaceholderNew(entry)
+                else ImportOutcome.PlaceholderKept
+
+            existing == null -> {
+                if (groupId > 0) {
+                    matched.group = matched.group or groupId
+                }
+                importRepository.insertBook(matched)
+                ImportOutcome.Imported
+            }
+
+            else -> ImportOutcome.PlaceholderUpgraded(matched, existing)
+        }
+    }
+
+    /** 逐源精确搜索，返回首个命中的书籍；全部未命中返回 null */
+    private suspend fun findMatchedBook(
+        sources: List<BookSourcePart>,
+        name: String,
+        author: String,
+    ): Book? {
+        for (source in sources) {
+            val bookSource = source.getBookSource() ?: continue
+            val book = WebBook.preciseSearchAwait(bookSource, name, author).getOrNull() ?: continue
+            return book
+        }
+        return null
+    }
+
+    /**
+     * 汇总落库与统计：按需建「无匹配」组并落占位书、原位升级既有占位，折算导入汇总
+     */
+    private suspend fun finalizeImport(
+        outcomes: List<ImportOutcome>,
+        duplicateCount: Int,
+    ): ImportSummary {
+        val all = outcomes + List(duplicateCount) { ImportOutcome.Exists }
+        val placeholderNews = all.filterIsInstance<ImportOutcome.PlaceholderNew>()
+        val placeholderUpgrades = all.filterIsInstance<ImportOutcome.PlaceholderUpgraded>()
+        val unmatchedGroupId = when {
+            placeholderNews.isNotEmpty() -> importRepository.ensureUnmatchedGroup()
+            placeholderUpgrades.isNotEmpty() -> importRepository.getUnmatchedGroupId()
+            else -> null
+        }
+        placeholderNews.forEach { outcome ->
+            val entry = outcome.entry
+            importRepository.insertBook(
+                UnmatchedPlaceholder.createBook(
+                    entry.name, entry.author, entry.intro, unmatchedGroupId ?: 0L,
+                )
+            )
+        }
+        placeholderUpgrades.forEach { outcome ->
+            // 组行意外缺失时传 0L 不清位：位残留无害，组缺失时书籍落在未分组视图
+            val newBook = UnmatchedPlaceholder.upgradedBook(
+                outcome.matched, outcome.placeholder, unmatchedGroupId ?: 0L,
+            )
+            importRepository.replacePlaceholder(outcome.placeholder, newBook)
+        }
+        return all.toImportSummary(unmatchedGroupId)
+    }
+
+    /**
+     * 书源库变化后自动补全占位书：对全部占位重搜，命中即原位升级出「无匹配」分组。
+     * 防抖 + 书源库签名比对，避免粘性事件与批量书源导入导致的重复扫描。
+     */
+    fun onSourceLibraryChanged() {
+        rematchJob?.cancel()
+        rematchJob = execute {
+            delay(3000)
+            val currentSignature = importRepository.sourceLibrarySignature()
+            if (currentSignature == AppConfig.unmatchedRematchSignature) {
+                return@execute
+            }
+            val placeholders = importRepository.unmatchedPlaceholders()
+            if (placeholders.isEmpty()) {
+                AppConfig.unmatchedRematchSignature = currentSignature
+                return@execute
+            }
+            val sources = importRepository.enabledSourceParts()
+            val semaphore = Semaphore(AppConfig.threadCount)
+            val matches = placeholders.map { placeholder ->
+                async {
+                    semaphore.withPermit {
+                        findMatchedBook(sources, placeholder.name, placeholder.author)
+                    }
+                }
+            }.awaitAll()
+            val groupId = importRepository.getUnmatchedGroupId()
+            var upgradedCount = 0
+            matches.forEachIndexed { index, matched ->
+                val placeholder = placeholders[index]
+                val newBook = matched ?: return@forEachIndexed
+                // 组行意外缺失时传 0L 不清位：书籍落在未分组视图，不丢书
+                importRepository.replacePlaceholder(
+                    placeholder,
+                    UnmatchedPlaceholder.upgradedBook(newBook, placeholder, groupId ?: 0L),
+                )
+                upgradedCount++
+            }
+            AppConfig.unmatchedRematchSignature = currentSignature
+            if (upgradedCount > 0) {
+                context.toastOnUi(context.getString(R.string.unmatched_rematch_done, upgradedCount))
+                AppLog.put("无匹配占位自动补全 ${upgradedCount} 本")
             }
         }.onError {
-            it.printOnDebug()
-        }.onFinally {
-            context.toastOnUi(R.string.success)
+            AppLog.put("占位书自动补全失败\n${it.localizedMessage}", it)
         }
     }
 
