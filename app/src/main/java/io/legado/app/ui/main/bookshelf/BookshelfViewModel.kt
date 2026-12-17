@@ -17,7 +17,6 @@ import io.legado.app.help.book.ImportOutcome
 import io.legado.app.help.book.ImportSummary
 import io.legado.app.help.book.UnmatchedPlaceholder
 import io.legado.app.help.book.distinctEntries
-import io.legado.app.help.book.isUnmatchedPlaceholder
 import io.legado.app.help.book.toImportSummary
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
