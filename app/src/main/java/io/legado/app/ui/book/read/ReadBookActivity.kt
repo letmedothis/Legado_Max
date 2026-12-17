@@ -2347,7 +2347,12 @@ class ReadBookActivity :
             it.forEach { value ->
                 when (value) {
                     0 -> upSystemUiVisibility()
-                    1 -> readView.upBg()
+                    1 -> {
+                        readView.upBg()
+                        // 背景变化会更新 ReadBookConfig 的整体/顶部/底部平均色，
+                        // 状态栏/导航栏图标按它们取色，需要立即重算，不能等窗口焦点/尺寸变化
+                        upSystemUiVisibility()
+                    }
                     2 -> readView.upStyle()
                     3 -> readView.upBgAlpha()
                     4 -> readView.upPageSlopSquare()
