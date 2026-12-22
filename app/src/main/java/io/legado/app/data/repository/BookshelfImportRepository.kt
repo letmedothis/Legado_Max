@@ -22,8 +22,11 @@ class BookshelfImportRepository(
     override suspend fun enabledSourceParts(): List<BookSourcePart> =
         bookSourceDao.allEnabledPart
 
-    override suspend fun findBook(name: String, author: String): Book? =
-        bookDao.getBook(name, author)
+    override suspend fun findBooks(names: List<String>): Map<Pair<String, String>, Book> =
+        loadImportBooks(names, bookDao::importBooks)
+
+    override suspend fun savePlaceholders(books: List<Book>) =
+        bookDao.upsertImported(books)
 
     override suspend fun insertBook(book: Book) = bookDao.insert(book)
 
@@ -62,4 +65,19 @@ class BookshelfImportRepository(
             bookSourceDao.allCount(),
             bookSourceDao.maxLastUpdateTime() ?: 0L,
         )
+}
+
+/** 限制每次查询的绑定参数数量。同一书名作者同时存在实书和占位书时优先使用实书。 */
+internal fun loadImportBooks(
+    names: List<String>,
+    query: (List<String>) -> List<Book>,
+): Map<Pair<String, String>, Book> {
+    val result = mutableMapOf<Pair<String, String>, Book>()
+    for (batch in names.filter { it.isNotEmpty() }.distinct().chunked(500)) {
+        for (book in query(batch)) {
+            val key = book.name to book.author
+            if (key !in result || !book.isUnmatchedPlaceholder) result[key] = book
+        }
+    }
+    return result
 }

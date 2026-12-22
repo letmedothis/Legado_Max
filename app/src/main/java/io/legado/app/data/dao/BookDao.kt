@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.Upsert
 import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
@@ -498,6 +499,12 @@ interface BookDao {
 
     @Query("select exists(select 1 from books where name = :name and author = :author)")
     fun has(name: String, author: String): Boolean
+
+    @Query("SELECT * FROM books WHERE name IN (:names)")
+    fun importBooks(names: List<String>): List<Book>
+
+    @Upsert
+    fun upsertImported(books: List<Book>)
 
     /** 书单导入的无匹配占位书（origin 置空 + bookUrl 占位前缀，见 help/book/BookshelfImport） */
     @Query("select * from books where origin = '' and bookUrl like '${Book.unmatchedTag}%'")

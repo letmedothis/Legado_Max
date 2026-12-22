@@ -36,6 +36,12 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_retry_failed_sources"
+        android:title="@string/ux_retry_failed"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_log"
         android:title="@string/log"
         android:orderInCategory="9999"

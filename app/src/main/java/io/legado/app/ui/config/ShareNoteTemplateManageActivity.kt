@@ -17,8 +17,7 @@ import io.legado.app.ui.book.read.ShareNoteImageRenderer
 import io.legado.app.ui.code.CodeEditActivity
 import io.legado.app.ui.code.CodeEditLauncher
 import io.legado.app.ui.file.HandleFileContract
-import io.legado.app.utils.readBytes
-import io.legado.app.utils.readText
+import io.legado.app.utils.inputStream
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,20 +51,25 @@ class ShareNoteTemplateManageActivity : BaseComposeActivity() {
             lifecycleScope.launch {
                 kotlin.runCatching {
                     withContext(Dispatchers.IO) {
-                        val name = uri.lastPathSegment.orEmpty().lowercase()
-                        if (name.endsWith(".zip")) {
-                            val temp = File(cacheDir, "share_note_template_import.zip")
-                            temp.writeBytes(uri.readBytes(this@ShareNoteTemplateManageActivity))
-                            ShareNoteTemplateManager.importZip(temp)
-                        } else {
-                            ShareNoteTemplateManager.importHtml(uri.readText(this@ShareNoteTemplateManageActivity))
+                        val context = this@ShareNoteTemplateManageActivity
+                        uri.inputStream(context).getOrThrow().buffered().use { input ->
+                            if (input.isTemplateZip(uri.lastPathSegment)) {
+                                withTemplateArchive(cacheDir, input) { ShareNoteTemplateManager.importZip(it) }
+                            } else {
+                                ShareNoteTemplateManager.importHtml(input.bufferedReader().readText())
+                            }
                         }
                     }
                 }.onSuccess {
                     toastOnUi(R.string.success)
                     loadTemplates()
                 }.onFailure {
-                    toastOnUi(it.localizedMessage ?: getString(R.string.wrong_format))
+                    if (it is CancellationException) throw it
+                    if (it is TemplateArchiveTooLarge) {
+                        toastOnUi(R.string.template_archive_too_large)
+                    } else {
+                        toastOnUi(it.localizedMessage ?: getString(R.string.wrong_format))
+                    }
                 }
             }
         }

@@ -1,8 +1,10 @@
 package io.legado.app.api.controller
 
 import fi.iki.elonen.NanoHTTPD
+import io.legado.app.constant.AppLog
 import io.legado.app.api.ReturnData
-import io.legado.app.constant.PreferKey
+import io.legado.app.help.storage.protectBackupField
+import io.legado.app.help.storage.writeBackupPreferences
 import io.legado.app.data.appDb
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.config.ReadBookConfig
@@ -18,9 +20,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.createFolderIfNotExist
 import io.legado.app.utils.defaultSharedPreferences
-import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
-import io.legado.app.utils.getSharedPreferences
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +34,6 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import androidx.core.content.edit
 
 /**
  * Web端备份控制器
@@ -96,6 +95,15 @@ object BackupController {
 
         @Volatile
         var zipFile: File? = null
+
+        // 一个打包任务及每个等待打开文件的请求各持有一次。打开后 Android 文件描述符独立。
+        val owners = java.util.concurrent.atomic.AtomicInteger(1)
+
+        fun release() {
+            if (owners.decrementAndGet() == 0) {
+                zipFile?.let { if (it.exists() && !it.delete()) AppLog.put("网页备份清理失败") }
+            }
+        }
     }
 
     /**
@@ -104,12 +112,20 @@ object BackupController {
      */
     fun backup(): NanoHTTPD.Response {
         val flight = synchronized(this) {
-            inFlight ?: InFlightBackup().also {
-                inFlight = it
-                startBackup(it)
-            }
+            val existing = inFlight
+            val task = existing ?: InFlightBackup().also { inFlight = it }
+            task.owners.incrementAndGet()
+            if (existing == null) startBackup(task)
+            task
         }
+        return try {
+            awaitArchive(flight)
+        } finally {
+            flight.release()
+        }
+    }
 
+    private fun awaitArchive(flight: InFlightBackup): NanoHTTPD.Response {
         //书籍缓存多时打包可能分钟级；600s内未完成先向浏览器返回超时，任务本身在后台继续，后续请求可共享其结果
         val completed = flight.latch.await(600, TimeUnit.SECONDS)
 
@@ -158,11 +174,14 @@ object BackupController {
         backupScope.launch {
             try {
                 Backup.workMutex.withLock {
-                    flight.zipFile = executeWebBackup()
-                    if (flight.zipFile == null) {
-                        flight.error.set(RuntimeException("ZIP打包失败"))
-                    } else {
+                    val staging = File(webBackupPath)
+                    try {
+                        check(!staging.exists() || staging.deleteRecursively())
+                        check(staging.mkdirs())
+                        flight.zipFile = checkNotNull(executeWebBackup()) { "ZIP打包失败" }
                         cachedBackupOverview = generateBackupOverview()
+                    } finally {
+                        if (staging.exists()) check(staging.deleteRecursively())
                     }
                 }
             } catch (e: Throwable) {
@@ -172,6 +191,7 @@ object BackupController {
                     if (inFlight === flight) inFlight = null
                 }
                 flight.latch.countDown()
+                flight.release()
             }
         }
     }
@@ -191,11 +211,10 @@ object BackupController {
 
     /**
      * 执行Web备份，返回打包好的ZIP临时文件
-     * 独立于Backup.backupLocked，自行控制备份和打包流程；文件留待下次备份开始时清理
+     * 独立于Backup.backupLocked，自行控制备份和打包流程；所有等待请求打开文件后释放临时包
      */
     private suspend fun executeWebBackup(): File? {
         val aes = BackupAES()
-        FileUtils.delete(webBackupPath)
 
         withContext(Dispatchers.IO) {
             // 导出数据库数据到JSON文件
@@ -219,9 +238,7 @@ object BackupController {
 
             // 服务器配置加密存储
             GSON.toJson(appDb.serverDao.all).let { json ->
-                aes.runCatching {
-                    encryptBase64(json)
-                }.getOrDefault(json).let {
+                protectBackupField { aes.encryptBase64(json) }.let {
                     FileUtils.createFileIfNotExist(webBackupPath + File.separator + "servers.json")
                         .writeText(it)
                 }
@@ -256,45 +273,13 @@ object BackupController {
             }
 
             // 导出SharedPreferences配置
-            appCtx.getSharedPreferences(webBackupPath, "config")?.let { sp ->
-                val edit = sp.edit()
-                appCtx.defaultSharedPreferences.all.forEach { (key, value) ->
-                    when (key) {
-                        PreferKey.webServiceToken -> Unit
-                        PreferKey.webDavPassword -> {
-                            edit.putString(
-                                key,
-                                aes.runCatching {
-                                    encryptBase64(value.toString())
-                                }.getOrDefault(value.toString()),
-                            )
-                        }
-                        else -> when (value) {
-                            is Int -> edit.putInt(key, value)
-                            is Boolean -> edit.putBoolean(key, value)
-                            is Long -> edit.putLong(key, value)
-                            is Float -> edit.putFloat(key, value)
-                            is String -> edit.putString(key, value)
-                        }
-                    }
-                }
-                edit.commit()
+            writeBackupPreferences(File(webBackupPath, "config.xml"), appCtx.defaultSharedPreferences.all) {
+                aes.encryptBase64(it)
             }
-
-            // 导出视频播放配置
-            appCtx.getSharedPreferences(webBackupPath, "videoConfig")?.let { sp ->
-                sp.edit(commit = true) {
-                    appCtx.getSharedPreferences(VIDEO_PREF_NAME, android.content.Context.MODE_PRIVATE).all.forEach { (key, value) ->
-                        when (value) {
-                            is Int -> putInt(key, value)
-                            is Boolean -> putBoolean(key, value)
-                            is Long -> putLong(key, value)
-                            is Float -> putFloat(key, value)
-                            is String -> putString(key, value)
-                        }
-                    }
-                }
-            }
+            writeBackupPreferences(
+                File(webBackupPath, "videoConfig.xml"),
+                appCtx.getSharedPreferences(VIDEO_PREF_NAME, android.content.Context.MODE_PRIVATE).all,
+            ) { aes.encryptBase64(it) }
 
             Backup.stageBackgroundImageFiles(webBackupPath)
             Backup.stageHighlightRuleBackgroundFiles(webBackupPath)
@@ -308,14 +293,14 @@ object BackupController {
         if (files.isEmpty()) return null
 
         val paths = files.map { it.absolutePath }
-        val tempZip = File(appCtx.externalFiles.absolutePath, "web_backup_tmp.zip")
-        FileUtils.delete(tempZip)
-
-        if (ZipUtils.zipFiles(paths, tempZip.absolutePath)) {
+        val tempZip = File.createTempFile(Backup.webArchivePrefix, ".zip", appCtx.cacheDir)
+        try {
+            check(ZipUtils.zipFiles(paths, tempZip.absolutePath))
             return tempZip
+        } catch (e: Throwable) {
+            if (!tempZip.delete()) AppLog.put("网页备份清理失败")
+            throw e
         }
-
-        return null
     }
 
     /**

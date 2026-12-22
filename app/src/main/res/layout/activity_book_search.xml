@@ -25,7 +25,8 @@
         android:id="@+id/tv_search_progress"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:minHeight="30dp"
+        android:minHeight="48dp"
+        app:layout_constrainedWidth="true"
         android:layout_marginTop="8dp"
         android:background="@drawable/bg_searchview"
         android:gravity="center"
@@ -121,7 +122,7 @@
         android:contentDescription="@string/stop"
         android:src="@drawable/ic_stop_black_24dp"
         android:visibility="invisible"
-        app:fabSize="mini"
+        app:fabSize="normal"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintRight_toRightOf="parent" />
 

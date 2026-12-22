@@ -1,5 +1,6 @@
 package io.legado.app.model.webBook
 
+import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
@@ -114,7 +115,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
             sourceRecords.clear()
             bookSourceParts = callBack.getSearchScope().getBookSourceParts()
             if (bookSourceParts.isEmpty()) {
-                callBack.onSearchCancel(NoStackTraceException("启用书源为空"))
+                callBack.onNoSources()
                 return
             }
             mSearchId = searchId
@@ -132,12 +133,13 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
      * 使用Flow并发执行多书源搜索，每个书源搜索超时30秒。
      * 搜索结果实时合并并回调通知UI更新。
      */
-    private fun startSearch() {
+    private fun startSearch(sources: List<BookSourcePart> = bookSourceParts, retry: Boolean = false) {
+        val dispatcher = searchPool ?: return
         val precision = appCtx.getPrefBoolean(PreferKey.precisionSearch)
-        var hasMore = false
-        searchJob = scope.launch(searchPool!!) {
+        var hasMore = retry && sourceRecords.values.any { it.status == SourceSearchRecord.Status.SUCCESS }
+        searchJob = scope.launch(dispatcher) {
             flow {
-                for (bs in bookSourceParts) {
+                for (bs in sources) {
                     bs.getBookSource()?.let { source ->
                         sourceRecords[source.bookSourceUrl] = SourceSearchRecord(
                             sourceName = source.bookSourceName,
@@ -168,6 +170,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                             })
                     }
                 } catch (e: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     record.status = SourceSearchRecord.Status.FAILED
                     record.errorMsg = e.localizedMessage
                     record.endTime = System.currentTimeMillis()
@@ -203,9 +206,20 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
             }.onCompletion {
                 if (it == null) callBack.onSearchFinish(searchBooks.isEmpty(), hasMore)
             }.catch {
-                AppLog.put("书源搜索出错\n${it.localizedMessage}", it)
+                currentCoroutineContext().ensureActive()
+                AppLog.put("书源搜索出错 ${it.javaClass.simpleName}")
+                callBack.onSearchCancel(NoStackTraceException(appCtx.getString(R.string.ux_search_error)))
             }.collect()
         }
+    }
+
+    /** 只重试当前页失败的书源，不改变分页、搜索范围及已合并的结果。 */
+    fun retryFailed() {
+        if (searchPool == null || searchJob?.isActive == true) return
+        val failed = bookSourceParts.filter {
+            sourceRecords[it.bookSourceUrl]?.status == SourceSearchRecord.Status.FAILED
+        }
+        if (failed.isNotEmpty()) startSearch(failed, retry = true)
     }
 
     /**
@@ -346,6 +360,8 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
     interface CallBack {
         /** 获取搜索范围（书源列表） */
         fun getSearchScope(): SearchScope
+        /** 网页端沿用现有错误回调，应用端提供书源管理入口。 */
+        fun onNoSources() = onSearchCancel(NoStackTraceException("启用书源为空"))
         /** 搜索开始回调 */
         fun onSearchStart()
         /** 搜索成功回调（实时更新） */

@@ -1,0 +1,27 @@
+<resources>
+    <string name="ux_unavailable">檔案暫時無法存取，可能已被移動或刪除。</string>
+    <string name="ux_system_downloads">系統下載管理</string>
+    <string name="ux_remove_record">移除記錄</string>
+    <string name="ux_clear_failed">清除失敗記錄</string>
+    <string name="ux_clear_count">確認清除 %1$d 筆記錄？已下載的檔案會保留。</string>
+    <string name="ux_permission">沒有存取權限，請選擇可寫入的資料夾。</string>
+    <string name="ux_upload_failed">上傳失敗，請檢查網路和上傳規則，或另存至本機。</string>
+    <string name="ux_export_failed">寫入或驗證檔案失敗，請檢查剩餘空間和資料夾權限。</string>
+    <string name="ux_export_expired">待匯出的內容已失效，請重新發起匯出。</string>
+    <string name="ux_next_page">載入下一頁</string>
+    <string name="ux_no_results">搜尋結果為空</string>
+    <string name="ux_no_sources">沒有可用書源，請先新增或啟用書源。</string>
+    <string name="ux_all_failed">所有書源請求均失敗，請檢查網路或重試。</string>
+    <string name="ux_partial_failure">部分書源請求失敗，其餘書源沒有符合的結果。</string>
+    <string name="ux_retry_failed">重試失敗書源</string>
+    <string name="ux_source_details">檢視書源狀態</string>
+    <string name="ux_relax_precision">是否關閉精準搜尋後重試？</string>
+    <string name="ux_expand_scope">目前分組沒有符合的結果，是否搜尋全部書源？</string>
+    <string name="ux_change_query">請嘗試其他書名或作者名。</string>
+    <string name="ux_edit_query">修改關鍵字</string>
+    <string name="ux_search_progress">結果 %1$d · 書源 %2$d/%3$d</string>
+    <string name="ux_search_slow">慢 %1$d</string>
+    <string name="ux_search_failed">失敗 %1$d</string>
+    <string name="ux_search_blocked">封鎖 %1$d</string>
+    <string name="ux_search_error">搜尋中斷，請重試。</string>
+</resources>

@@ -27,6 +27,9 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +44,7 @@ import io.legado.app.ui.theme.pageTopBarBackground
 import io.legado.app.ui.theme.pageTopBarColors
 import io.legado.app.ui.widget.components.AppPageTopBar
 import io.legado.app.ui.widget.components.AppScaffold
+import io.legado.app.ui.widget.components.dialog.AppConfirmDialog
 import io.legado.app.ui.widget.components.navigationBarBottomInset
 
 /**
@@ -63,6 +67,26 @@ fun DownloadManageScreen(
     val completedCount = allTasks.count { it.status == DownloadStatus.SUCCESSFUL }
     val failedCount = allTasks.count { it.status == DownloadStatus.FAILED }
 
+    var pendingClear by remember { mutableStateOf<Pair<DownloadStatus, Set<Long>>?>(null) }
+    val failedTab = selectedTab == DownloadTab.FAILED
+    val clearTitle = stringResource(
+        if (failedTab) R.string.ux_clear_failed else R.string.download_manage_clear_completed
+    )
+    pendingClear?.let { (status, ids) ->
+        AppConfirmDialog(
+            title = clearTitle,
+            text = stringResource(R.string.ux_clear_count, ids.size),
+            confirmText = stringResource(R.string.clear),
+            destructive = true,
+            onDismissRequest = { pendingClear = null },
+            onConfirm = {
+                if (status == DownloadStatus.SUCCESSFUL) viewModel.clearCompletedTasks(ids)
+                else viewModel.clearRecords(status, ids)
+                pendingClear = null
+            }
+        )
+    }
+
     AppScaffold(
         topBar = {
             // 统一顶栏 + TabRow 连体（theme-styles.md §14.2），阴影落在整块底部
@@ -80,8 +104,14 @@ fun DownloadManageScreen(
                     onBackClick = onBackClick,
                     showBackground = false
                 ) {
-                    IconButton(onClick = { viewModel.clearCompletedTasks() }) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = stringResource(R.string.download_manage_clear_completed))
+                    IconButton(
+                        enabled = if (failedTab) failedCount > 0 else completedCount > 0,
+                        onClick = {
+                            val status = if (failedTab) DownloadStatus.FAILED else DownloadStatus.SUCCESSFUL
+                            pendingClear = status to allTasks.filter { it.status == status }.map { it.id }.toSet()
+                        }
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = clearTitle)
                     }
                 }
                 // TabRow（连体，承载于同一背景块）

@@ -43,6 +43,7 @@ import io.legado.app.lib.theme.primaryColor
 import io.legado.app.lib.theme.primaryTextColor
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.model.blockrule.BlockRuleStore
+import io.legado.app.model.webBook.SourceSearchRecord
 import io.legado.app.ui.blockrule.BlockRuleConfigDialog
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.book.source.manage.BookSourceActivity
@@ -167,6 +168,10 @@ class SearchActivity :
     }
 
     override fun onMenuOpened(featureId: Int, menu: Menu): Boolean {
+        menu.findItem(R.id.menu_retry_failed_sources)?.isVisible =
+            viewModel.isSearchLiveData.value == false && viewModel.sourceRecordsLiveData.value.orEmpty().any {
+                it.status == SourceSearchRecord.Status.FAILED
+            }
         menu.transaction {
             menu.removeGroup(R.id.menu_group_1)
             menu.removeGroup(R.id.menu_group_2)
@@ -258,6 +263,7 @@ class SearchActivity :
             R.id.menu_block_rule -> showBlockRuleConfig()
             R.id.menu_search_scope -> alertSearchScope()
             R.id.menu_source_manage -> startActivity<BookSourceActivity>()
+            R.id.menu_retry_failed_sources -> viewModel.retryFailed()
             R.id.menu_log -> showDialogFragment(AppLogDialog())
             R.id.menu_1 -> viewModel.searchScope.update("")
             else -> {
@@ -425,76 +431,40 @@ class SearchActivity :
      * 更新搜索进度芯片，合并已屏蔽、慢书源、未返回失败书源信息
      * 点击芯片打开诊断面板
      */
-    private fun updateSearchProgressChip(records: List<io.legado.app.model.webBook.SourceSearchRecord>) {
-        if (!getPrefBoolean(PreferKey.showSearchProgress)) {
+    private fun updateSearchProgressChip(records: List<SourceSearchRecord>) {
+        if (records.isEmpty() || !getPrefBoolean(PreferKey.showSearchProgress)) {
             binding.tvSearchProgress.gone()
             return
         }
 
-        // 直接从 records 判断搜索是否进行中：还有 PENDING 或 RUNNING 的源就是搜索中
-        val isSearching = records.any {
-            it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.PENDING ||
-                it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.RUNNING
-        }
-
-        val builder = StringBuilder()
-
-        val resultCount = rawSearchBooks.size
-        builder.append("结果$resultCount")
-
-        val completed = records.count {
-            it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.SUCCESS ||
-                it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.EMPTY ||
-                it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.FAILED
-        }
-        val total = records.size
-        builder.append("~进度$completed/$total")
-
-        if (isSearching) {
-            val slowRecords = records.filter {
-                it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.RUNNING &&
-                    it.duration > 10000
-            }
-            if (slowRecords.isNotEmpty()) {
-                builder.append("~慢")
-                slowRecords.take(2).forEachIndexed { index, record ->
-                    if (index > 0) builder.append(",")
-                    builder.append(record.sourceName)
+        var completed = 0
+        var slow = 0
+        var failed = 0
+        for (record in records) {
+            when (record.status) {
+                SourceSearchRecord.Status.PENDING -> Unit
+                SourceSearchRecord.Status.RUNNING -> if (record.duration > 10_000) slow++
+                SourceSearchRecord.Status.FAILED -> {
+                    failed++
+                    completed++
                 }
-                if (slowRecords.size > 2) {
-                    builder.append("+${slowRecords.size - 2}")
-                }
-            }
-        } else {
-            val failedRecords = records.filter {
-                it.status == io.legado.app.model.webBook.SourceSearchRecord.Status.FAILED
-            }
-            if (failedRecords.isNotEmpty()) {
-                builder.append("~未返回${failedRecords.size}")
-                failedRecords.take(2).forEachIndexed { index, record ->
-                    if (index > 0) builder.append(",")
-                    builder.append(record.sourceName)
-                }
-                if (failedRecords.size > 2) {
-                    builder.append("+${failedRecords.size - 2}")
-                }
+                SourceSearchRecord.Status.SUCCESS, SourceSearchRecord.Status.EMPTY -> completed++
             }
         }
-
-        if (blockedCount > 0) {
-            builder.append("~屏蔽$blockedCount")
+        // 长书源名放在详情中，进度条只显示计数，避免挤占结果列表。
+        val parts = buildList {
+            add(getString(R.string.ux_search_progress, rawSearchBooks.size, completed, records.size))
+            if (slow > 0) add(getString(R.string.ux_search_slow, slow))
+            if (failed > 0) add(getString(R.string.ux_search_failed, failed))
+            if (blockedCount > 0) add(getString(R.string.ux_search_blocked, blockedCount))
         }
-
-        val text = builder.toString()
-        if (text.isNotEmpty()) {
-            binding.tvSearchProgress.setTextColor(accentColor)
-            binding.tvSearchProgress.text = text
-            // 应用用户自定义的字号
-            val fontSize = getPrefInt(PreferKey.searchProgressFontSize, 10)
-            binding.tvSearchProgress.textSize = fontSize.toFloat()
-            binding.tvSearchProgress.visible()
-        } else {
-            binding.tvSearchProgress.gone()
+        val summary = parts.joinToString(" · ")
+        binding.tvSearchProgress.apply {
+            setTextColor(accentColor)
+            text = summary
+            contentDescription = "$summary · ${getString(R.string.ux_source_details)}"
+            textSize = getPrefInt(PreferKey.searchProgressFontSize, 10).toFloat()
+            visible()
         }
     }
 
@@ -588,6 +558,7 @@ class SearchActivity :
     private fun startSearch() {
         binding.refreshProgressBar.visible()
         binding.refreshProgressBar.isAutoLoading = true
+        binding.fbStartStop.contentDescription = getString(R.string.stop)
         binding.fbStartStop.setImageResource(R.drawable.ic_stop_black_24dp)
         binding.fbStartStop.visible()
     }
@@ -599,7 +570,9 @@ class SearchActivity :
         binding.refreshProgressBar.isAutoLoading = false
         binding.refreshProgressBar.gone()
         if (!isManualStopSearch && viewModel.hasMore) {
+            binding.fbStartStop.contentDescription = getString(R.string.ux_next_page)
             binding.fbStartStop.setImageResource(R.drawable.ic_play_24dp)
+            binding.fbStartStop.visible()
         } else {
             binding.fbStartStop.invisible()
         }
@@ -610,26 +583,55 @@ class SearchActivity :
             adapter.notifyItemRangeChanged(0, adapter.itemCount, bundleOf(it to null))
         }
         viewModel.searchFinishLiveData.observe(this) { isEmpty ->
-            if (!isEmpty || viewModel.searchScope.isAll()) return@observe
-            alert("搜索结果为空") {
-                val precisionSearch = appCtx.getPrefBoolean(PreferKey.precisionSearch)
-                val displayScope = viewModel.searchScope.display
-                if (precisionSearch) {
-                    setMessage("${displayScope}分组搜索结果为空，是否关闭精准搜索？")
+            if (!isEmpty) return@observe
+            viewModel.searchFinishLiveData.value = false
+            if (searchView.query.toString().trim() != viewModel.searchKey || isManualStopSearch) return@observe
+            showEmptySearch(
+                searchEmptyState(
+                    viewModel.sourceRecordsLiveData.value.orEmpty(),
+                    getPrefBoolean(PreferKey.precisionSearch),
+                    !viewModel.searchScope.isAll(),
+                )
+            )
+        }
+    }
+
+    private fun showEmptySearch(state: SearchEmptyState) {
+        alert(R.string.ux_no_results) {
+            when (state) {
+                SearchEmptyState.NO_SOURCES -> {
+                    setMessage(R.string.ux_no_sources)
+                    positiveButton(R.string.book_source_manage) { startActivity<BookSourceActivity>() }
+                }
+                SearchEmptyState.ALL_FAILED, SearchEmptyState.PARTIAL_FAILURE -> {
+                    setMessage(
+                        if (state == SearchEmptyState.ALL_FAILED) R.string.ux_all_failed
+                        else R.string.ux_partial_failure
+                    )
+                    positiveButton(R.string.ux_retry_failed) { viewModel.retryFailed() }
+                    neutralButton(R.string.ux_source_details) { showSearchSourceStatusDialog() }
+                }
+                SearchEmptyState.PRECISE -> {
+                    setMessage(R.string.ux_relax_precision)
                     yesButton {
                         appCtx.putPrefBoolean(PreferKey.precisionSearch, false)
                         precisionSearchMenuItem?.isChecked = false
-                        viewModel.searchKey = ""
-                        viewModel.search(searchView.query.toString())
-                    }
-                } else {
-                    setMessage("${displayScope}分组搜索结果为空，是否切换到全部分组？")
-                    yesButton {
-                        viewModel.searchScope.update("")
+                        viewModel.search(viewModel.searchKey)
                     }
                 }
-                noButton()
+                SearchEmptyState.GROUP -> {
+                    setMessage(R.string.ux_expand_scope)
+                    yesButton { viewModel.searchScope.update("") }
+                }
+                SearchEmptyState.NO_MATCH -> {
+                    setMessage(R.string.ux_change_query)
+                    positiveButton(R.string.ux_edit_query) {
+                        searchView.requestFocus()
+                        searchView.findViewById<TextView>(androidx.appcompat.R.id.search_src_text).requestFocus()
+                    }
+                }
             }
+            cancelButton()
         }
     }
 

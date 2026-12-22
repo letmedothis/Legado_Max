@@ -156,8 +156,8 @@ class FilePickerDialog : BaseDialogFragment(R.layout.dialog_file_chooser),
         (activity as? CallBack)?.onResult(data)
     }
 
-    override fun onDismiss(dialog: DialogInterface) {
-        super.onDismiss(dialog)
+    override fun onCancel(dialog: DialogInterface) {
+        super.onCancel(dialog)
         activity?.finish()
     }
 

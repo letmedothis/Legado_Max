@@ -2,30 +2,66 @@ package io.legado.app.ui.file
 
 import android.app.Application
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.MutableLiveData
+import io.legado.app.R
 import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppLog
-import io.legado.app.data.appDb
 import io.legado.app.data.entities.UploadHistory
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.model.upload.DirectLinkUploadRepository
-import io.legado.app.utils.*
-
+import io.legado.app.utils.GSON
+import io.legado.app.utils.isContentScheme
+import io.legado.app.utils.toSafeFileName
+import io.legado.app.utils.writeExport
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.TimeoutCancellationException
 
 class HandleFileViewModel(application: Application) : BaseViewModel(application) {
 
-    val errorLiveData = MutableLiveData<String>()
     private val repository = DirectLinkUploadRepository()
 
-    fun upload(
-        fileName: String,
-        file: Any,
-        contentType: String,
-        success: (url: String) -> Unit
-    ) {
-        execute {
+    // IntentData 只能读取一次，保留在当前页面的 ViewModel 直到成功或取消。
+    internal var exportData: Triple<String, Any, String>? = null
+    internal val result = MutableLiveData<Uri>()
+    internal val failure = MutableLiveData<Int?>()
+    internal var running = false
+        private set
+    private var target: Uri? = null
+
+    internal fun retry() = export(target)
+
+    internal fun export(directory: Uri?) {
+        val (fileName, file, contentType) = exportData ?: return
+        if (running || result.value != null) return
+        running = true
+        target = directory
+        failure.value = null
+        executeLazy {
+            val name = fileName.toSafeFileName()
+            require(name.isNotBlank() && name != "." && name != "..")
+            if (directory != null) {
+                val job = coroutineContext
+                val writer: (java.io.OutputStream) -> Unit = { output ->
+                    when (file) {
+                        is File -> file.inputStream().use { it.copyTo(output) }
+                        is ByteArray -> output.write(file)
+                        is String -> output.write(file.toByteArray())
+                        else -> output.write(GSON.toJson(file).toByteArray())
+                    }
+                    job.ensureActive()
+                }
+                return@executeLazy if (directory.isContentScheme()) {
+                    val dir = checkNotNull(DocumentFile.fromTreeUri(context, directory))
+                    writeExport(context, dir, name, writer).uri
+                } else {
+                    val dir = File(directory.path ?: directory.toString())
+                    Uri.fromFile(writeExport(File(dir, name), writer))
+                }
+            }
             repository.importDefaultRules()
             val rule = repository.getDefaultRule()
                 ?: throw IllegalStateException("没有可用的上传规则")
@@ -35,7 +71,7 @@ class HandleFileViewModel(application: Application) : BaseViewModel(application)
             try {
                 // 使用新方法获取下载链接和文件大小
                 val (downloadUrl, fileSize) = DirectLinkUpload.upLoadWithSize(
-                    fileName = fileName,
+                    fileName = name,
                     file = file,
                     contentType = contentType,
                     rule = DirectLinkUpload.Rule(
@@ -59,10 +95,16 @@ class HandleFileViewModel(application: Application) : BaseViewModel(application)
                     success = true
                 )
                 
-                repository.addHistory(history)
-                repository.incrementUploadCount(rule.id)
-                
-                downloadUrl
+                completeUpload(downloadUrl, { AppLog.put("记录上传历史失败 $it") }) {
+                    repository.addHistory(history)
+                    repository.incrementUploadCount(rule.id)
+                }.toUri()
+            } catch (e: TimeoutCancellationException) {
+                // 外层任务取消仍须向上抛出，上传自身超时则允许用户重新选择操作。
+                coroutineContext.ensureActive()
+                throw java.io.IOException("Upload timed out")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val duration = System.currentTimeMillis() - startTime
                 
@@ -78,7 +120,7 @@ class HandleFileViewModel(application: Application) : BaseViewModel(application)
                     ruleId = rule.id,
                     ruleSummary = rule.summary,
                     success = false,
-                    errorMsg = e.localizedMessage
+                    errorMsg = e.javaClass.simpleName
                 )
                 
                 repository.addHistory(history)
@@ -86,14 +128,18 @@ class HandleFileViewModel(application: Application) : BaseViewModel(application)
                 throw e
             }
         }.onSuccess {
-            success.invoke(it)
+            running = false
+            result.value = it
         }.onError {
-            AppLog.put("上传文件失败\n${it.localizedMessage}", it)
-            it.printOnDebug()
-            errorLiveData.postValue(it.localizedMessage)
-        }
+            running = false
+            failure.value = when {
+                it is SecurityException -> R.string.ux_permission
+                directory == null -> R.string.ux_upload_failed
+                else -> R.string.ux_export_failed
+            }
+        }.start()
     }
-    
+
     /**
      * 获取文件大小
      * 支持多种文件类型：File、ByteArray、String、其他对象（转为JSON）
@@ -132,33 +178,20 @@ class HandleFileViewModel(application: Application) : BaseViewModel(application)
             }
         }
     }
+}
 
-    fun saveToLocal(uri: Uri, fileName: String, data: Any, success: (uri: Uri) -> Unit) {
-        execute {
-            val bytes = when (data) {
-                is File -> data.readBytes()
-                is ByteArray -> data
-                is String -> data.toByteArray()
-                else -> GSON.toJson(data).toByteArray()
-            }
-            return@execute if (uri.isContentScheme()) {
-                val doc = DocumentFile.fromTreeUri(context, uri)!!
-                doc.findFile(fileName)?.delete()
-                val newDoc = doc.createFile("", fileName)
-                newDoc!!.writeBytes(context, bytes)
-                newDoc.uri
-            } else {
-                val file = File(uri.path ?: uri.toString())
-                val newFile = FileUtils.createFileIfNotExist(file, fileName)
-                newFile.writeBytes(bytes)
-                Uri.fromFile(newFile)
-            }
-        }.onError {
-            it.printOnDebug()
-            errorLiveData.postValue(it.localizedMessage)
-        }.onSuccess {
-            success.invoke(it)
-        }
+/** 服务器已返回有效链接，历史记录异常不应触发重复上传。 */
+internal suspend fun completeUpload(
+    url: String,
+    warn: (String) -> Unit,
+    saveHistory: suspend () -> Unit,
+): String {
+    try {
+        saveHistory()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        warn(e.javaClass.simpleName)
     }
-
+    return url
 }

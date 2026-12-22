@@ -30,9 +30,10 @@ import io.legado.app.model.debug.DebugLevel
 import io.legado.app.utils.applyTint
 import io.legado.app.utils.setLayout
 import io.legado.app.utils.viewbindingdelegate.viewBinding
+import kotlinx.coroutines.Dispatchers.Default
 import kotlinx.coroutines.Dispatchers.IO
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,11 +56,9 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
         }
     }
 
-    private var searchJob: Job? = null
+    private lateinit var search: HelpSearch
 
-    private val allDocsContent = mutableMapOf<String, String>()
-    private var isDocsLoaded = false
-    private var currentSearchTerm = ""
+    private var allDocsContent: Map<String, String>? = null
 
     private val expandedGroups = mutableSetOf<String>()
 
@@ -103,6 +102,11 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.adapter = adapter
 
+        search = HelpSearch(viewLifecycleOwner.lifecycleScope) { query ->
+            val docs = allDocsContent ?: return@HelpSearch
+            val results = withContext(Default) { searchAllDocs(query, docs) }
+            if (query == binding.searchEditText.text.toString().trim()) updateResults(results)
+        }
         setupSearchInput()
 
         loadDocsAsync()
@@ -114,10 +118,7 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
                 (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
             ) {
                 val query = binding.searchEditText.text.toString().trim()
-                if (query.isNotEmpty()) {
-                    searchJob?.cancel()
-                    performSearch(query)
-                }
+                search.submit(query)
                 true
             } else {
                 false
@@ -128,20 +129,10 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                searchJob?.cancel()
                 binding.clearBtn.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
-
-                val query = s?.toString()?.trim() ?: ""
-                if (query.isEmpty()) {
-                    showInitialState()
-                    return
-                }
-
-                searchJob = lifecycleScope.launch {
-                    delay(DEBOUNCE_DELAY)
-                    currentSearchTerm = query
-                    performSearch(query)
-                }
+                val query = s?.toString()?.trim().orEmpty()
+                search.submit(query, DEBOUNCE_DELAY)
+                if (query.isEmpty()) showInitialState()
             }
         })
 
@@ -154,60 +145,47 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
 
     private fun loadDocsAsync() {
         binding.loadingIndicator.visibility = View.VISIBLE
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val assets = requireContext().assets
             val docs = withContext(IO) {
                 val result = mutableMapOf<String, String>()
 
                 for (doc in HelpDocManager.allDocs) {
+                    currentCoroutineContext().ensureActive()
                     try {
                         result[doc.fileName] = loadDoc(assets, doc.fileName)
-                    } catch (e: Exception) {
+                    } catch (e: java.io.IOException) {
                         e.printStackTrace()
                     }
                 }
                 result
             }
-            allDocsContent.putAll(docs)
-            isDocsLoaded = true
+            allDocsContent = docs
             binding.loadingIndicator.visibility = View.GONE
-
-            if (currentSearchTerm.isNotEmpty()) {
-                performSearch(currentSearchTerm)
-            }
+            search.submit(binding.searchEditText.text.toString().trim())
         }
     }
 
-    private fun loadDoc(assets: AssetManager, fileName: String): String {
-        return String(assets.open("web/help/md/${fileName}.md").readBytes())
-    }
+    private fun loadDoc(assets: AssetManager, fileName: String): String =
+        assets.open("web/help/md/$fileName.md").bufferedReader().use { it.readText() }
 
-    private fun performSearch(query: String) {
-        if (!isDocsLoaded) return
-
-        lifecycleScope.launch {
-            val results = withContext(IO) {
-                searchAllDocs(query)
-            }
-            updateResults(results)
-        }
-    }
-
-    private fun searchAllDocs(query: String): List<DocSearchResult> {
+    private suspend fun searchAllDocs(query: String, docs: Map<String, String>): List<DocSearchResult> {
         val results = mutableListOf<DocSearchResult>()
-        val queryLower = query.lowercase()
+        val context = currentCoroutineContext()
         val contextChars = 80
 
         for (doc in HelpDocManager.allDocs) {
-            val content = allDocsContent[doc.fileName] ?: continue
+            context.ensureActive()
+            val content = docs[doc.fileName] ?: continue
 
-            val lines = content.lineSequence().toList()
+            val lines = content.lineSequence()
             val matchedLines = mutableListOf<SearchResultItem>()
 
             for ((lineIndex, line) in lines.withIndex()) {
-                if (line.lowercase().contains(queryLower)) {
+                context.ensureActive()
+                val matchIndex = line.indexOf(query, ignoreCase = true)
+                if (matchIndex >= 0) {
                     val lineNum = lineIndex + 1
-                    val matchIndex = line.lowercase().indexOf(queryLower)
                     val start = maxOf(0, matchIndex - contextChars)
                     val end = minOf(line.length, matchIndex + query.length + contextChars)
                     val contextText = buildString {
@@ -277,15 +255,13 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
 
     private fun highlightText(text: String, searchTerm: String): SpannableString {
         val spannable = SpannableString(text)
-        val termLower = searchTerm.lowercase()
-        val textLower = text.lowercase()
         var startIndex = 0
         val highlightColor = ContextCompat.getColor(requireContext(), R.color.accent)
         val bgColor = android.graphics.Color.argb(60, android.graphics.Color.red(highlightColor),
             android.graphics.Color.green(highlightColor), android.graphics.Color.blue(highlightColor))
 
         while (true) {
-            val index = textLower.indexOf(termLower, startIndex)
+            val index = text.indexOf(searchTerm, startIndex, ignoreCase = true)
             if (index == -1) break
             spannable.setSpan(
                 BackgroundColorSpan(bgColor),
@@ -398,7 +374,7 @@ class HelpSearchDialog : BaseDialogFragment(R.layout.dialog_help_search) {
                     val result = Bundle().apply {
                         putString(RESULT_DOC_NAME, docResult.docName)
                         putString(RESULT_FILE_NAME, docResult.fileName)
-                        putString(RESULT_CONTENT, allDocsContent[docResult.fileName])
+                        putString(RESULT_CONTENT, allDocsContent?.get(docResult.fileName))
                         putInt(RESULT_LINE_NUMBER, searchItem.lineNumber)
                         putString(RESULT_HIGHLIGHT_TERM, searchItem.searchTerm)
                         putString(RESULT_LINE_CONTENT, searchItem.lineContent)

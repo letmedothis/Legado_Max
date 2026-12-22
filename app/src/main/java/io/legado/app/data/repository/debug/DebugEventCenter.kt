@@ -3,6 +3,7 @@ package io.legado.app.data.repository.debug
 import com.google.gson.Gson
 import io.legado.app.help.config.AppConfig
 import io.legado.app.model.debug.DebugEvent
+import io.legado.app.utils.SafeDiagnostics
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -148,7 +149,8 @@ object DebugEventCenter {
     fun exportToJson(): String {
         val gson = Gson()
         return synchronized(_events) {
-            gson.toJson(_events.map { event ->
+            gson.toJson(_events.map { raw ->
+                val event = SafeDiagnostics.forExport(raw)
                 mapOf(
                     "id" to event.id,
                     "time" to event.time,
@@ -174,7 +176,8 @@ object DebugEventCenter {
                 append("导出时间: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(java.util.Date())}\n")
                 append("总条数: ${_events.size}\n\n")
 
-                _events.forEachIndexed { index, event ->
+                _events.forEachIndexed { index, raw ->
+                    val event = SafeDiagnostics.forExport(raw)
                     append("--- [${index + 1}] ---\n")
                     append("[${event.level.displayName}] [${event.category.displayName}]\n")
                     append("时间: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(java.util.Date(event.time))}\n")
@@ -190,10 +193,6 @@ object DebugEventCenter {
 
                     event.detail?.let {
                         append("\n详情:\n$it\n")
-                    }
-
-                    event.throwable?.let {
-                        append("\n异常:\n${it.stackTraceToString()}\n")
                     }
 
                     append("\n")

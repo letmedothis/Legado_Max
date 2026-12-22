@@ -144,7 +144,7 @@ class DownloadManageViewModelTest {
     }
 
     @Test
-    fun `清除已完成只移除成功与失败任务`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `清除已完成只移除成功任务`() = runTest(mainDispatcherRule.dispatcher) {
         taskSource.tasks = listOf(
             task(1L, DownloadStatus.RUNNING),
             task(2L, DownloadStatus.SUCCESSFUL),
@@ -156,7 +156,21 @@ class DownloadManageViewModelTest {
 
             viewModel.clearCompletedTasks()
 
+            assertEquals(listOf(2L), taskSource.removed)
+            viewModel.clearRecords(DownloadStatus.FAILED, setOf(1L, 3L))
             assertEquals(listOf(2L, 3L), taskSource.removed)
+        }
+    }
+
+    @Test
+    fun `清理确认期间开始重试或新失败的记录保留`() = runTest(mainDispatcherRule.dispatcher) {
+        taskSource.tasks = listOf(task(1L, DownloadStatus.FAILED))
+        withViewModel { viewModel ->
+            runCurrent()
+            val selected = viewModel.tasks.value.map { it.id }.toSet()
+            taskSource.tasks = listOf(task(1L, DownloadStatus.RUNNING), task(2L, DownloadStatus.FAILED))
+            viewModel.clearRecords(DownloadStatus.FAILED, selected)
+            assertTrue(taskSource.removed.isEmpty())
         }
     }
 

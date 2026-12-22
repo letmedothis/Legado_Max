@@ -110,12 +110,18 @@
             android:title="@string/verbose_update_log"
             app:iconSpaceReserved="false" />
 
-        <!-- 崩溃时复制日志：默认开启，崩溃后自动将日志复制到剪贴板 -->
         <io.legado.app.lib.prefs.SwitchPreference
-            android:defaultValue="true"
+            android:defaultValue="false"
             android:key="copyCrashLog"
-            android:summary="@string/copy_crash_log_summary"
             android:title="@string/copy_crash_log_title"
+            android:summary="@string/privacy_crash_copy_summary"
+            app:iconSpaceReserved="false" />
+
+        <io.legado.app.lib.prefs.SwitchPreference
+            android:defaultValue="false"
+            android:key="hideAudioDetails"
+            android:summary="@string/privacy_audio_summary"
+            android:title="@string/privacy_audio_title"
             app:iconSpaceReserved="false" />
 
         <!-- 剪贴板导入口令：从其他应用进入主界面且剪贴板存在 #L: 口令时的处理方式 -->

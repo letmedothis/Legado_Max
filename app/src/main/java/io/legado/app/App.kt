@@ -139,6 +139,7 @@ class App : Application() {
             }
             RuleBigDataHelp.clearInvalid()
             BookHelp.clearInvalidCache()
+            CrashHandler.pruneLogs()
             Backup.clearCache()
             SourceRecycleBinHelp.cleanupExpired()
             ReadBookConfig.clearBgAndCache()

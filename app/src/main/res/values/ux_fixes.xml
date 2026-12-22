@@ -1,0 +1,27 @@
+<resources>
+    <string name="ux_unavailable">This file is no longer available. It may have been moved or deleted.</string>
+    <string name="ux_system_downloads">System downloads</string>
+    <string name="ux_remove_record">Remove record</string>
+    <string name="ux_clear_failed">Clear failed downloads</string>
+    <string name="ux_clear_count">Remove %1$d records? Downloaded files will be kept.</string>
+    <string name="ux_permission">Access denied. Choose a folder you can write to.</string>
+    <string name="ux_upload_failed">Upload failed. Check your connection and upload rule, or save a local copy.</string>
+    <string name="ux_export_failed">Could not save or verify the file. Check free space and folder permissions.</string>
+    <string name="ux_export_expired">The export is no longer available. Start the export again.</string>
+    <string name="ux_next_page">Load next page</string>
+    <string name="ux_no_results">No results</string>
+    <string name="ux_no_sources">No sources are available. Add or enable a source to search.</string>
+    <string name="ux_all_failed">All sources failed. Check your connection or retry.</string>
+    <string name="ux_partial_failure">Some sources failed. The others returned no matches.</string>
+    <string name="ux_retry_failed">Retry failed sources</string>
+    <string name="ux_source_details">View source status</string>
+    <string name="ux_relax_precision">Turn off exact search and try again?</string>
+    <string name="ux_expand_scope">No matches in this group. Search all sources?</string>
+    <string name="ux_change_query">Try a different title or author.</string>
+    <string name="ux_edit_query">Edit search</string>
+    <string name="ux_search_progress">Results %1$d · Sources %2$d/%3$d</string>
+    <string name="ux_search_slow">Slow %1$d</string>
+    <string name="ux_search_failed">Failed %1$d</string>
+    <string name="ux_search_blocked">Blocked %1$d</string>
+    <string name="ux_search_error">Search interrupted. Please try again.</string>
+</resources>

@@ -39,6 +39,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.HtmlFormatter
 import io.legado.app.utils.JsURL
 import io.legado.app.utils.MD5Utils
+import io.legado.app.utils.SafeDiagnostics
 import io.legado.app.utils.StringUtils
 import io.legado.app.utils.UrlUtil
 import io.legado.app.utils.compress.LibArchiveUtils
@@ -118,7 +119,7 @@ interface JsExtensions : JsEncodeUtils {
             analyzeUrl.getStrResponse().body
         }.onFailure {
             rhinoContextOrNull?.ensureActive()
-            AppLog.put("ajax(${urlStr}) error\n${it.localizedMessage}", it)
+            AppLog.put(SafeDiagnostics.failure("ajax", analyzeUrl.url, it))
         }.getOrElse {
             it.stackTraceStr
         }
@@ -177,7 +178,7 @@ interface JsExtensions : JsEncodeUtils {
             analyzeUrl.getStrResponse()
         }.onFailure {
             rhinoContextOrNull?.ensureActive()
-            AppLog.put("connect(${urlStr}) error\n${it.localizedMessage}", it)
+            AppLog.put(SafeDiagnostics.failure("connect", analyzeUrl.url, it))
         }.getOrElse {
             StrResponse(analyzeUrl.url, it.stackTraceStr)
         }
@@ -200,7 +201,7 @@ interface JsExtensions : JsEncodeUtils {
             analyzeUrl.getStrResponse()
         }.onFailure {
             rhinoContextOrNull?.ensureActive()
-            AppLog.put("connect($urlStr,$header) error\n${it.localizedMessage}", it)
+            AppLog.put(SafeDiagnostics.failure("connect", analyzeUrl.url, it))
         }.getOrElse {
             StrResponse(analyzeUrl.url, it.stackTraceStr)
         }

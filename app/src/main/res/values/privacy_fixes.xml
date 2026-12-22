@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_audio_title">Hide audiobook details on the lock screen</string>
+    <string name="privacy_audio_summary">Hide the book, chapter, author and cover in audio notifications and media controls. Playback controls remain available.</string>
+    <string name="privacy_crash_copy_summary">Automatically copy only the exception type to the clipboard after a crash.</string>
+    <string name="privacy_crash_preview">Review this filtered report before sharing. It includes software versions and stack frames. If no sharing app is available, the report will be copied to the clipboard.</string>
+    <string name="privacy_crash_empty">No diagnostic information remains after filtering.</string>
+    <string name="privacy_crash_legacy_unavailable">Could not read older reports in the backup folder.</string>
+    <string name="privacy_cookie_show">Show cookie values</string>
+    <string name="privacy_cookie_hide">Hide cookie values</string>
+    <string name="privacy_cookie_empty">This page has no cookies.</string>
+    <string name="privacy_cookie_warning">Cookies may grant access to your account. Copy all values to the clipboard only if you trust the destination.</string>
+    <string name="privacy_cookie_copy_failed">Could not copy cookies.</string>
+</resources>

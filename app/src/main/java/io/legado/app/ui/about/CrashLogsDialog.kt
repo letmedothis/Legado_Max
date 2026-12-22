@@ -19,29 +19,32 @@ import io.legado.app.base.adapter.ItemViewHolder
 import io.legado.app.base.adapter.RecyclerAdapter
 import io.legado.app.databinding.DialogRecyclerViewBinding
 import io.legado.app.databinding.Item1lineTextBinding
+import io.legado.app.help.CrashHandler
 import io.legado.app.help.config.AppConfig
+import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.primaryColor
-import io.legado.app.ui.widget.dialog.TextDialog
 import io.legado.app.utils.FileDoc
 import io.legado.app.utils.FileUtils
+import io.legado.app.utils.SafeDiagnostics
 import io.legado.app.utils.SearchHighlightUtils
 import io.legado.app.utils.delete
 import io.legado.app.utils.find
 import io.legado.app.utils.getFile
 import io.legado.app.utils.list
+import io.legado.app.utils.openInputStream
 import io.legado.app.utils.setLayout
-import io.legado.app.utils.showDialogFragment
+import io.legado.app.utils.share
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
-import kotlinx.coroutines.isActive
 import java.io.FileFilter
+import kotlinx.coroutines.isActive
 
 /**
  * 应用崩溃日志对话框
  * 用于查看和清除应用崩溃时记录的日志文件
  * 崩溃日志来源包括：
- * 1. 应用缓存目录下的 crash 文件夹
- * 2. 用户配置的备份路径下的 crash 文件夹
+ * 1. 应用内部缓存目录下的 crash 文件夹
+ * 2. 旧版本遗留在外部缓存或备份路径的 crash 文件夹
  */
 class CrashLogsDialog : BaseDialogFragment(R.layout.dialog_recycler_view),
     Toolbar.OnMenuItemClickListener {
@@ -125,12 +128,22 @@ class CrashLogsDialog : BaseDialogFragment(R.layout.dialog_recycler_view),
 
     /**
      * 显示日志文件内容
-     * 将文件内容读取后通过 TextDialog 显示
+     * 预览脱敏内容后，可由用户主动分享
      */
     private fun showLogFile(fileDoc: FileDoc) {
-        viewModel.readFile(fileDoc) {
-            if (lifecycleScope.isActive) {
-                showDialogFragment(TextDialog(fileDoc.name, it))
+        val owner = viewLifecycleOwner
+        viewModel.readFile(fileDoc) { report ->
+            if (!owner.lifecycleScope.isActive || !isAdded) return@readFile
+            if (report.isBlank()) {
+                requireContext().toastOnUi(R.string.privacy_crash_empty)
+                return@readFile
+            }
+            alert(R.string.crash_log) {
+                setMessage(getString(R.string.privacy_crash_preview) + "\n\n" + report)
+                positiveButton(R.string.share) {
+                    context?.share(report, getString(R.string.crash_log))
+                }
+                negativeButton(R.string.cancel)
             }
         }
     }
@@ -179,31 +192,30 @@ class CrashLogsDialog : BaseDialogFragment(R.layout.dialog_recycler_view),
         /**
          * 初始化数据
          * 从以下来源加载崩溃日志文件：
-         * 1. 应用外部缓存目录的 crash 子目录
+         * 1. 应用内部及旧版外部缓存目录的 crash 子目录
          * 2. 用户配置的备份路径下的 crash 目录
-         * 加载后按文件名降序排列并去重
+         * 加载后按修改时间降序排列并去重
          */
         fun initData() {
             execute {
+                CrashHandler.pruneLogs()
                 val list = arrayListOf<FileDoc>()
-                context.externalCacheDir
-                    ?.getFile("crash")
-                    ?.listFiles(FileFilter { it.isFile })
-                    ?.forEach {
-                        list.add(FileDoc.fromFile(it))
-                    }
+                listOfNotNull(context.cacheDir, context.externalCacheDir).forEach { root ->
+                    root.getFile("crash")
+                        .listFiles(FileFilter { it.isFile && it.name.startsWith("crash-") && it.extension == "log" })
+                        ?.forEach { list.add(FileDoc.fromFile(it)) }
+                }
                 val backupPath = AppConfig.backupPath
                 if (!backupPath.isNullOrEmpty()) {
-                    val uri = Uri.parse(backupPath)
-                    FileDoc.fromUri(uri, true)
-                        .find("crash")
-                        ?.list {
-                            !it.isDir
-                        }?.let {
-                            list.addAll(it)
-                        }
+                    // 旧目录授权失效时仍提供本地日志。
+                    runCatching {
+                        FileDoc.fromUri(Uri.parse(backupPath), true)
+                            .find("crash")?.list {
+                                !it.isDir && it.name.startsWith("crash-") && it.name.endsWith(".log")
+                            }?.let { list.addAll(it) }
+                    }.onFailure { context.toastOnUi(R.string.privacy_crash_legacy_unavailable) }
                 }
-                return@execute list.sortedByDescending { it.name }.distinctBy { it.name }
+                return@execute list.sortedByDescending { it.lastModified }.distinctBy { it.name }
             }.onSuccess {
                 logLiveData.postValue(it)
             }
@@ -216,7 +228,16 @@ class CrashLogsDialog : BaseDialogFragment(R.layout.dialog_recycler_view),
          */
         fun readFile(fileDoc: FileDoc, success: (String) -> Unit) {
             execute {
-                String(fileDoc.readBytes())
+                fileDoc.openInputStream().getOrThrow().bufferedReader().use { reader ->
+                    val buffer = CharArray(SafeDiagnostics.MAX_CHARS * 2)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val n = reader.read(buffer, count, buffer.size - count)
+                        if (n <= 0) break
+                        count += n
+                    }
+                    SafeDiagnostics.preview(String(buffer, 0, count))
+                }
             }.onSuccess {
                 success.invoke(it)
             }.onError {
@@ -227,17 +248,15 @@ class CrashLogsDialog : BaseDialogFragment(R.layout.dialog_recycler_view),
         /**
          * 清除所有崩溃日志
          * 同时清理以下位置的文件：
-         * 1. 应用外部缓存目录的 crash 目录
+         * 1. 应用内部及旧版外部缓存目录的 crash 目录
          * 2. 用户备份路径下的 crash 目录
          * 清除完成后重新加载数据
          */
         fun clearCrashLog() {
             execute {
-                context.externalCacheDir
-                    ?.getFile("crash")
-                    ?.let {
-                        FileUtils.delete(it, false)
-                    }
+                listOfNotNull(context.cacheDir, context.externalCacheDir).forEach {
+                    FileUtils.delete(it.getFile("crash"), false)
+                }
                 val backupPath = AppConfig.backupPath
                 if (!backupPath.isNullOrEmpty()) {
                     val uri = Uri.parse(backupPath)

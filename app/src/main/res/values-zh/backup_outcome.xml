@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_need_password">请先设置备份密码，加密开启时不能清空密码。</string>
+    <string name="backup_target_failed">备份失败，请检查可用空间、权限和网络。</string>
+    <string name="backup_protection_failed">加密失败，已停止备份。</string>
+    <string name="backup_not_requested">未执行</string>
+    <string name="backup_plain">已上传（未加密整包）</string>
+    <string name="backup_encrypted">已加密上传</string>
+    <string name="backup_same">内容未变化（未加密整包）</string>
+    <string name="backup_same_encrypted">内容未变化（已加密）</string>
+    <string name="backup_offline">网络不可用</string>
+    <string name="backup_retry_cloud">仅重试云端</string>
+    <string name="backup_outcome">本地 · %1$s\n云端 · %2$s</string>
+</resources>

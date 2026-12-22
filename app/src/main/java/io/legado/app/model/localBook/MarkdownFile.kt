@@ -85,11 +85,13 @@ class MarkdownFile private constructor(private var book: Book) {
 
     private fun getDocument(): MarkdownDocument {
         document?.let { return it }
-        val bytes = LocalBook.getBookInputStream(book).use { it.readBytes() }
-        if (book.charset.isNullOrBlank()) {
-            book.charset = EncodingDetect.getEncode(bytes.copyOf(minOf(bytes.size, 512_000)))
+        val knownCharset = book.charset?.takeIf { it.isNotBlank() }?.let { book.fileCharset() }
+        val source = LocalBook.getBookInputStream(book).use { input ->
+            readMarkdownSource(input, knownCharset) { sample ->
+                book.charset = EncodingDetect.getEncode(sample)
+                book.fileCharset()
+            }
         }
-        val source = String(bytes, book.fileCharset()).removePrefix("\uFEFF")
         return MarkdownDocumentParser.parse(source, book.name).also { document = it }
     }
 

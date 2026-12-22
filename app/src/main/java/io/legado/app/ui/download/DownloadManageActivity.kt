@@ -14,7 +14,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.legado.app.R
+import io.legado.app.lib.dialogs.alert
 import io.legado.app.service.DownloadState
+import io.legado.app.service.DownloadStatus
 import io.legado.app.ui.theme.initLegadoComposeTheme
 import io.legado.app.ui.theme.setLegadoContent
 import io.legado.app.utils.toastOnUi
@@ -59,26 +61,36 @@ class DownloadManageActivity : AppCompatActivity() {
     }
 
     private fun openFile(taskId: Long) {
-        val task = DownloadState.getTask(taskId) ?: return
+        val task = DownloadState.getTask(taskId) ?: return showUnavailable(taskId)
         kotlin.runCatching {
             val downloadManager =
                 getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            downloadManager.getUriForDownloadedFile(taskId)?.let { uri ->
-                val mimeType = MimeTypeMap.getSingleton()
-                    .getMimeTypeFromExtension(task.fileName.substringAfterLast(".", "")) ?: "*/*"
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, mimeType)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(intent)
+            val uri = downloadManager.getUriForDownloadedFile(taskId) ?: return showUnavailable(taskId)
+            val mimeType = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(task.fileName.substringAfterLast(".", "")) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            startActivity(intent)
         }.onFailure {
-            it.printStackTrace()
-            toastOnUi(R.string.download_open_file_failed)
+            showUnavailable(taskId, R.string.download_open_file_failed)
         }
     }
 
-private fun openFolder() {
+    private fun showUnavailable(taskId: Long, message: Int = R.string.ux_unavailable) {
+        alert(R.string.download_manage_title, message) {
+            positiveButton(R.string.ux_system_downloads) { openDownloadsManager() }
+            if (DownloadState.getTask(taskId)?.status == DownloadStatus.SUCCESSFUL) {
+                neutralButton(R.string.ux_remove_record) {
+                    viewModel.clearRecords(DownloadStatus.SUCCESSFUL, setOf(taskId))
+                }
+            }
+            cancelButton()
+        }
+    }
+
+    private fun openFolder() {
         // MediaStore.Downloads 从 API 29 才有；低版本直接走下载管理器降级
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             openDownloadsManager()

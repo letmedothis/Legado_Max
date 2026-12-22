@@ -141,15 +141,15 @@ class DownloadManageViewModel(
         commander.retryDownload(id)
     }
 
-    /**
-     * 清除已完成的任务
-     * 包括成功和失败的任务
-     */
-    fun clearCompletedTasks() {
-        _tasks.value.filter {
-            it.status == DownloadStatus.SUCCESSFUL || it.status == DownloadStatus.FAILED
-        }.forEach {
-            taskSource.removeTask(it.id)
+    fun clearCompletedTasks(ids: Set<Long> = tasks.value.mapTo(mutableSetOf()) { it.id }) {
+        clearRecords(DownloadStatus.SUCCESSFUL, ids)
+    }
+
+    /** 只清理确认时选中的记录，避免误删刚完成或已开始重试的任务。 */
+    fun clearRecords(status: DownloadStatus, ids: Set<Long>) {
+        require(status == DownloadStatus.SUCCESSFUL || status == DownloadStatus.FAILED)
+        ids.forEach { id ->
+            if (taskSource.getTask(id)?.status == status) taskSource.removeTask(id)
         }
     }
 

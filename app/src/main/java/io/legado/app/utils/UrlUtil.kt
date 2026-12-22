@@ -79,18 +79,7 @@ object UrlUtil {
         conn.connect()
 
         if (AppConfig.recordLog || BuildConfig.DEBUG) {
-            val headers = conn.headerFields
-            val headersString = buildString {
-                headers.forEach { (key, value) ->
-                   value.forEach {
-                       append(key)
-                       append(": ")
-                       append(it)
-                       append("\n")
-                   }
-               }
-            }
-            AppLog.put("$url response header:\n$headersString")
+            AppLog.put(SafeDiagnostics.head(url.toString(), conn.responseCode, conn.getHeaderField("Content-Length")))
         }
 
         // val fileSize = conn.getContentLengthLong() / 1024
@@ -130,7 +119,7 @@ object UrlUtil {
             val newUrl= URL(URLDecoder.decode(redirectUrl, "UTF-8"))
             getFileNameFromPath(newUrl)
         } else {
-            AppLog.put("Cannot obtain URL file name, enable recordLog for response header")
+            AppLog.put("Cannot obtain URL file name")
             null
         }
     }
@@ -143,7 +132,7 @@ object UrlUtil {
         ) {
             path.substringAfterLast("/")
         } else {
-            AppLog.put("getFileNameFromPath: Unexpected file suffix: $suffix")
+            AppLog.put("getFileNameFromPath: Unexpected file suffix")
             null
         }
     }
@@ -160,7 +149,7 @@ object UrlUtil {
         //检查截取的后缀字符是否合法 [a-zA-Z0-9]
         return if (suffix.length > 5 || !suffix.matches(fileSuffixRegex)) {
             if (default == null) {
-                AppLog.put("Cannot find legal suffix:\n target: $str\n suffix: $suffix")
+                AppLog.put("Cannot find legal suffix")
             }
             default ?: "ext"
         } else {

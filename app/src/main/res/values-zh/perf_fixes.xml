@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scan_image_invalid">图片已损坏或格式不受支持。</string>
+    <string name="scan_image_read_failed">无法读取图片，请检查权限或选择其他图片。</string>
+    <string name="scan_image_no_code">未识别到二维码，请选择更清晰的图片或使用相机扫描。</string>
+    <string name="scan_image_reselect">重新选择图片</string>
+    <string name="scan_image_continue">继续扫描</string>
+    <string name="template_archive_too_large">请选择不超过 32 MiB 的模板压缩包。</string>
+    <string name="startup_text_failed">无法打开启动文档。</string>
+</resources>

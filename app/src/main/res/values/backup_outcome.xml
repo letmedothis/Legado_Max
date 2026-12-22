@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_need_password">Set a backup password before enabling encryption. Keep it while encryption is on.</string>
+    <string name="backup_target_failed">Backup failed. Check storage, permissions and connection.</string>
+    <string name="backup_protection_failed">Encryption failed. Backup stopped.</string>
+    <string name="backup_not_requested">Skipped</string>
+    <string name="backup_plain">Uploaded without archive encryption</string>
+    <string name="backup_encrypted">Encrypted and uploaded</string>
+    <string name="backup_same">Up to date (unencrypted archive)</string>
+    <string name="backup_same_encrypted">Up to date (encrypted archive)</string>
+    <string name="backup_offline">Network unavailable</string>
+    <string name="backup_retry_cloud">Retry WebDAV only</string>
+    <string name="backup_outcome">Local · %1$s\nWebDAV · %2$s</string>
+</resources>

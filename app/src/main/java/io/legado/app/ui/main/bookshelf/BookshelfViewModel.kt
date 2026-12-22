@@ -241,17 +241,24 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
             }
             val (uniqueEntries, duplicateCount) = entries.distinctEntries()
             val sources = importRepository.enabledSourceParts()
-            val semaphore = Semaphore(AppConfig.threadCount)
+            val semaphore = Semaphore(AppConfig.threadCount.coerceAtLeast(1))
             val processed = AtomicInteger(0)
-            val outcomes = uniqueEntries.map { entry ->
-                async {
-                    semaphore.withPermit {
-                        val outcome = importOneEntry(entry, sources, groupId)
-                        importProgressLiveData.postValue(processed.incrementAndGet())
-                        outcome
+            val outcomes = ArrayList<ImportOutcome>(uniqueEntries.size)
+            // 限制同时驻留的数据库实体及等待搜索的协程数量，保留原有进度和占位升级流程。
+            for (batch in uniqueEntries.chunked(500)) {
+                val existing = importRepository.findBooks(batch.map { it.name })
+                val results = batch.map { entry ->
+                    async {
+                        semaphore.withPermit {
+                            val book = existing[entry.name to entry.author]
+                            val outcome = importOneEntry(entry, sources, groupId, book)
+                            importProgressLiveData.postValue(processed.incrementAndGet())
+                            outcome
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+                outcomes.addAll(results)
+            }
             finalizeImport(outcomes, duplicateCount)
         }.onStart {
             importProgressLiveData.postValue(0)
@@ -275,9 +282,9 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
         entry: BookshelfImportEntry,
         sources: List<BookSourcePart>,
         groupId: Long,
+        existing: Book?,
     ): ImportOutcome {
         if (entry.name.isEmpty()) return ImportOutcome.Invalid
-        val existing = importRepository.findBook(entry.name, entry.author)
         if (existing != null && !existing.isUnmatchedPlaceholder) {
             return ImportOutcome.Exists
         }
@@ -328,13 +335,13 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
             placeholderUpgrades.isNotEmpty() -> importRepository.getUnmatchedGroupId()
             else -> null
         }
-        placeholderNews.forEach { outcome ->
-            val entry = outcome.entry
-            importRepository.insertBook(
+        for (batch in placeholderNews.chunked(500)) {
+            importRepository.savePlaceholders(batch.map { outcome ->
+                val entry = outcome.entry
                 UnmatchedPlaceholder.createBook(
                     entry.name, entry.author, entry.intro, unmatchedGroupId ?: 0L,
                 )
-            )
+            })
         }
         placeholderUpgrades.forEach { outcome ->
             // 组行意外缺失时传 0L 不清位：位残留无害，组缺失时书籍落在未分组视图

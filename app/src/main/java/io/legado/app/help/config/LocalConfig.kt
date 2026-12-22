@@ -29,10 +29,10 @@ by appCtx.getSharedPreferences("local_plus", Context.MODE_PRIVATE) {
     var password: String?
         get() = getString("password", null)
         set(value) {
-            if (value != null) {
+            if (value == password) return
+            edit {
                 putString("password", value)
-            } else {
-                remove("password")
+                putString("backupProtectionId", java.util.UUID.randomUUID().toString())
             }
         }
 
@@ -221,18 +221,16 @@ by appCtx.getSharedPreferences("local_plus", Context.MODE_PRIVATE) {
             putString("lastUpdateCheckError", value)
         }
 
-    /**
-     * 是否是首次打开应用
-     * 返回 true 后会将状态设为 false（仅触发一次）
-     */
+    /** 启动文档在后台读取。只查询状态，避免界面重建打断读取后丢失首次引导。 */
     val isFirstOpenApp: Boolean
-        get() {
-            val value = getBoolean("firstOpen", true)
-            if (value) {
-                edit { putBoolean("firstOpen", false) }
-            }
-            return value
+        get() = getBoolean("firstOpen", true)
+
+    fun markStartupDocumentsHandled(version: Long) {
+        edit {
+            putBoolean("firstOpen", false)
+            putLong(versionCodeKey, version)
         }
+    }
 
     /**
      * 检查指定功能版本是否已是最新版本

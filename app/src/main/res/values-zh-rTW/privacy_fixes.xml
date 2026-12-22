@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_audio_title">隱藏鎖定畫面閱讀資訊</string>
+    <string name="privacy_audio_summary">在有聲書通知和媒體控制項中隱藏書名、章節、作者與封面，保留播放控制。</string>
+    <string name="privacy_crash_copy_summary">當機時僅自動複製例外類型到剪貼簿。</string>
+    <string name="privacy_crash_preview">分享前請檢查以下去識別摘要，其中包含版本資訊與呼叫堆疊。沒有可用的分享應用程式時，摘要將複製到剪貼簿。</string>
+    <string name="privacy_crash_empty">去識別後沒有可顯示的診斷資訊。</string>
+    <string name="privacy_crash_legacy_unavailable">無法讀取備份資料夾中的舊日誌。</string>
+    <string name="privacy_cookie_show">顯示 Cookie 值</string>
+    <string name="privacy_cookie_hide">隱藏 Cookie 值</string>
+    <string name="privacy_cookie_empty">目前網頁沒有 Cookie。</string>
+    <string name="privacy_cookie_warning">Cookie 可能包含登入憑證。請確認貼上位置可信，再將全部原始值複製到剪貼簿。</string>
+    <string name="privacy_cookie_copy_failed">複製 Cookie 失敗。</string>
+</resources>

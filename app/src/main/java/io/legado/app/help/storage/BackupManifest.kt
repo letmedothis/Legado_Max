@@ -44,6 +44,8 @@ data class BackupManifest(
     val encrypted: Boolean = false,
     val entries: List<BackupManifestEntry> = emptyList(),
     val volumes: List<BackupManifestEntry> = emptyList(),
+    // 独立于密码的随机版本，用于识别换密前的云端包。旧清单无此字段。
+    val protectionId: String? = null,
 ) {
 
     fun findEntry(name: String): BackupManifestEntry? = entries.firstOrNull { it.name == name }

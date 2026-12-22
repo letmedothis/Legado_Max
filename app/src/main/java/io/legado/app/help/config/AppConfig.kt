@@ -569,9 +569,11 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     val debugLogFloatingBall: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.debugLogFloatingBall, false)
 
-    // 崩溃时复制日志到剪贴板，默认开启
     val copyCrashLog: Boolean
-        get() = appCtx.getPrefBoolean(PreferKey.copyCrashLog, true)
+        get() = appCtx.getPrefBoolean(PreferKey.copyCrashLog, false)
+
+    val hideAudioDetails: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.hideAudioDetails, false)
 
     // MD链接用内置浏览器打开，默认关闭
     val mdLinkInnerBrowser: Boolean

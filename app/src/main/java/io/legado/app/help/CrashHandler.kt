@@ -1,34 +1,22 @@
 package io.legado.app.help
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Debug
 import android.os.Looper
-import android.webkit.WebSettings
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
-import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.model.ReadAloud
-import io.legado.app.utils.FileDoc
-import io.legado.app.utils.FileUtils
-import io.legado.app.utils.createFileIfNotExist
+import io.legado.app.utils.SafeDiagnostics
 import io.legado.app.utils.createFolderReplace
 import io.legado.app.utils.externalCache
 import io.legado.app.utils.getFile
 import io.legado.app.utils.longToastOnUiLegacy
 import io.legado.app.utils.sendToClip
-import io.legado.app.utils.stackTraceStr
-import io.legado.app.utils.writeText
+import java.io.File
 import splitties.init.appCtx
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.concurrent.TimeUnit
 
 /**
  * 异常管理类
@@ -50,7 +38,7 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
      */
     override fun uncaughtException(thread: Thread, ex: Throwable) {
         if (shouldAbsorb(ex)) {
-            AppLog.put("发生未捕获的异常\n${ex.localizedMessage}", ex)
+            AppLog.put("发生未捕获的异常 ${ex.javaClass.name}")
             Looper.loop()
         } else {
             ReadAloud.stop(context)
@@ -77,114 +65,46 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
     private fun handleException(ex: Throwable?) {
         if (ex == null) return
         LocalConfig.appCrash = true
-        //保存日志文件
         saveCrashInfo2File(ex)
-        //复制到剪贴板
         if (AppConfig.copyCrashLog) {
-            copyCrashLogToClipboard(ex)
+            runCatching { context.sendToClip(ex.javaClass.name) }
+                .onFailure { AppLog.put("复制崩溃摘要失败 ${it.javaClass.name}") }
         }
         if ((ex is OutOfMemoryError || ex.cause is OutOfMemoryError) && AppConfig.recordHeapDump) {
             doHeapDump()
         }
-        context.longToastOnUiLegacy(ex.stackTraceStr)
+        context.longToastOnUiLegacy(ex.javaClass.name)
         Thread.sleep(3000)
     }
 
-    /**
-     * 复制崩溃日志到剪贴板
-     */
-    private fun copyCrashLogToClipboard(ex: Throwable) {
-        kotlin.runCatching {
-            context.sendToClip(generateCrashLog(ex))
-        }
-    }
-
     companion object {
-        /**
-         * 存储异常和参数信息
-         */
-        private val paramsMap by lazy {
-            val map = LinkedHashMap<String, String>()
-            kotlin.runCatching {
-                //获取系统信息
-                map["MANUFACTURER"] = Build.MANUFACTURER
-                map["BRAND"] = Build.BRAND
-                map["MODEL"] = Build.MODEL
-                map["SDK_INT"] = Build.VERSION.SDK_INT.toString()
-                map["RELEASE"] = Build.VERSION.RELEASE
-                map["WebViewUserAgent"] = try {
-                    WebSettings.getDefaultUserAgent(appCtx)
-                } catch (e: Throwable) {
-                    e.toString()
-                }
-                map["packageName"] = appCtx.packageName
-                map["heapSize"] = Runtime.getRuntime().maxMemory().toString()
-                //获取app版本信息
-                AppConst.appInfo.let {
-                    map["versionName"] = it.versionName
-                    map["versionCode"] = it.versionCode.toString()
-                }
+        /** 启动、生成及查看日志时清理应用缓存，不改动用户备份目录中的旧文件。 */
+        @Synchronized
+        fun pruneLogs() {
+            val now = System.currentTimeMillis()
+            listOfNotNull(appCtx.cacheDir, appCtx.externalCacheDir).forEach { root ->
+                runCatching { SafeDiagnostics.prune(File(root, "crash"), now) }
+                    .onFailure { AppLog.put("清理崩溃日志失败 ${it.javaClass.name}") }
             }
-            map
         }
 
-        /**
-         * 格式化时间
-         */
-        @SuppressLint("SimpleDateFormat")
-        private val format = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss")
-
-        /**
-         * 生成崩溃日志字符串
-         */
-        private fun generateCrashLog(ex: Throwable): String {
-            val sb = StringBuilder()
-            for ((key, value) in paramsMap) {
-                sb.append(key).append("=").append(value).append("\n")
-            }
-
-            val writer = StringWriter()
-            val printWriter = PrintWriter(writer)
-            ex.printStackTrace(printWriter)
-            var cause: Throwable? = ex.cause
-            while (cause != null) {
-                cause.printStackTrace(printWriter)
-                cause = cause.cause
-            }
-            printWriter.close()
-            sb.append(writer.toString())
-            return sb.toString()
-        }
-
-        /**
-         * 保存错误信息到文件中
-         */
+        /** 崩溃处理完成前同步保存，写入失败仍须交给系统处理原异常。 */
+        @Synchronized
         fun saveCrashInfo2File(ex: Throwable) {
-            val crashLog = generateCrashLog(ex)
-            val timestamp = System.currentTimeMillis()
-            val time = format.format(Date())
-            val fileName = "crash-$time-$timestamp.log"
-            try {
-                val backupPath = AppConfig.backupPath
-                    ?: throw NoStackTraceException("备份路径未配置")
-                val uri = Uri.parse(backupPath)
-                val fileDoc = FileDoc.fromUri(uri, true)
-                fileDoc.createFileIfNotExist(fileName, "crash")
-                    .writeText(crashLog)
-            } catch (_: Exception) {
-            }
-            kotlin.runCatching {
-                appCtx.externalCacheDir?.let { rootFile ->
-                    val exceedTimeMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
-                    rootFile.getFile("crash").listFiles()?.forEach {
-                        if (it.lastModified() < exceedTimeMillis) {
-                            it.delete()
-                        }
-                    }
-                    FileUtils.createFileIfNotExist(rootFile, "crash", fileName)
-                        .writeText(crashLog)
+            runCatching {
+                val dir = File(appCtx.cacheDir, "crash")
+                check(dir.isDirectory || dir.mkdirs())
+                val report = SafeDiagnostics.report(ex, Build.VERSION.SDK_INT, AppConst.appInfo.versionCode)
+                val file = File(dir, "crash-${System.currentTimeMillis()}.log")
+                val tmp = File(dir, "${file.name}.tmp")
+                try {
+                    tmp.writeText(report)
+                    check(tmp.renameTo(file))
+                } finally {
+                    if (tmp.exists()) tmp.delete()
                 }
-            }
+                pruneLogs()
+            }.onFailure { android.util.Log.e("AppTag.CrashHandler", "保存崩溃日志失败 ${it.javaClass.name}") }
         }
 
         /**

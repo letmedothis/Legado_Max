@@ -22,6 +22,7 @@ import io.legado.app.model.debug.RssExecutionRecord
 import io.legado.app.model.debug.RssRuleExecutionRecord
 import io.legado.app.model.debug.SourceSubCategory
 import io.legado.app.model.debug.ToastContext
+import io.legado.app.utils.SafeDiagnostics
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -597,9 +598,10 @@ class DebugLogViewModel(application: Application) : BaseViewModel(application) {
      * - 详情、异常
      * - Toast 上下文（如果是 Toast 分类）
      *
-     * @param log 要复制的日志
+     * @param event 要复制的日志
      */
-    fun copyLogDetail(log: DebugEvent) {
+    fun copyLogDetail(event: DebugEvent) {
+        val log = SafeDiagnostics.forExport(event)
         val text = buildString {
             appendLine("[${log.level.displayName}] ${log.category.displayName}")
             appendLine("时间: ${formatTime(log.time)}")
@@ -621,7 +623,6 @@ class DebugLogViewModel(application: Application) : BaseViewModel(application) {
             }
             
             log.detail?.let { appendLine("\n详情:\n$it") }
-            log.throwable?.let { appendLine("\n异常:\n${it.stackTraceToString()}") }
         }
 
         copyToClipboard(text)
@@ -658,7 +659,8 @@ class DebugLogViewModel(application: Application) : BaseViewModel(application) {
             appendLine("导出时间: ${formatTime(System.currentTimeMillis())}")
             appendLine("总条数: ${logs.size}\n")
 
-            logs.forEachIndexed { index, event ->
+            logs.forEachIndexed { index, raw ->
+                val event = SafeDiagnostics.forExport(raw)
                 appendLine("--- [${index + 1}] ---")
                 appendLine("[${event.level.displayName}] [${event.category.displayName}]")
                 appendLine("时间: ${formatTime(event.time)}")
@@ -671,7 +673,6 @@ class DebugLogViewModel(application: Application) : BaseViewModel(application) {
                 event.sourceName?.let { appendLine("书源: $it") }
 
                 event.detail?.let { appendLine("\n详情:\n$it") }
-                event.throwable?.let { appendLine("\n异常:\n${it.stackTraceToString()}") }
 
                 appendLine()
             }

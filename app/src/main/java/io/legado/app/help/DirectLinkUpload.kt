@@ -89,9 +89,11 @@ object DirectLinkUpload {
             }
         }
         val analyzeUrl = AnalyzeUrl(url)
-        val res = analyzeUrl.upload(mFileName, mFile, mContentType)
-        if (mFile is File) {
-            mFile.delete()
+        val res = try {
+            analyzeUrl.upload(mFileName, mFile, mContentType)
+        } finally {
+            // 仅删除本次创建的压缩包，原始文件仍需用于失败重试或另存。
+            if (mFile is File && mFile !== file) mFile.delete()
         }
         val analyzeRule = AnalyzeRule().setContent(res.body, res.url)
             .setCoroutineContext(currentCoroutineContext())

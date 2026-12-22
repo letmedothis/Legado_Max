@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scan_image_invalid">The image is damaged or uses an unsupported format.</string>
+    <string name="scan_image_read_failed">Cannot read this image. Check access or choose another image.</string>
+    <string name="scan_image_no_code">No code found. Try a clearer image or scan with the camera.</string>
+    <string name="scan_image_reselect">Choose another image</string>
+    <string name="scan_image_continue">Continue scanning</string>
+    <string name="template_archive_too_large">Choose a template ZIP file of 32 MiB or less.</string>
+    <string name="startup_text_failed">Could not open the startup document.</string>
+</resources>

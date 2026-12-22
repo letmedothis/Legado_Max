@@ -8,7 +8,6 @@ import io.legado.app.BuildConfig
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
-import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.config.AppConfig
@@ -28,10 +27,9 @@ import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
 import io.legado.app.utils.getPrefString
-import io.legado.app.utils.getSharedPreferences
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.normalizeFileName
-import io.legado.app.utils.openOutputStream
+import io.legado.app.utils.writeExport
 import io.legado.app.utils.outputStream
 import io.legado.app.utils.writeToOutputStream
 import kotlinx.coroutines.Dispatchers.IO
@@ -42,13 +40,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import androidx.core.content.edit
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.Cache
 import io.legado.app.data.entities.BookChapter
@@ -414,7 +409,9 @@ object Backup {
             return true
         }
         // 云端：配置了 WebDAV 且 24 小时没有成功备份时重试，失败按 1h/6h/24h 退避
-        if (AppWebDav.isOk && LocalConfig.lastCloudBackupSuccess + day < now) {
+        if (!appCtx.getPrefString(PreferKey.webDavAccount).isNullOrBlank() &&
+            LocalConfig.lastCloudBackupSuccess + day < now
+        ) {
             val wait = when (LocalConfig.backupRetryCount) {
                 0 -> 0L
                 1 -> TimeUnit.HOURS.toMillis(1)
@@ -458,97 +455,89 @@ object Backup {
         context: Context,
         path: String?,
         localOnly: Boolean = false,
-        onProgress: ((String) -> Unit)? = null
-    ) {
-        workMutex.withLock {
-            withContext(IO) {
-                runBackup(context, path, localOnly, onProgress)
-            }
+        cloudOnly: Boolean = false,
+        onProgress: ((String) -> Unit)? = null,
+    ): BackupResult = workMutex.withLock {
+        require(!localOnly || !cloudOnly)
+        withContext(IO) {
+            runBackup(context, path, localOnly, onProgress, cloudOnly)
         }
     }
 
-    /**
-     * 按备份目标执行备份。
-     *
-     * 本地备份与 WebDAV 云备份各自使用独立的勾选结果（见 [BackupSelectorConfig.Scope]）：
-     * - 两者勾选一致、或仅备份本地时只打包一次，本地保存与云端上传共用同一个备份包；
-     * - 勾选不同时分别打包，各自只包含自己选中的内容，互不干扰。
-     *
-     * @param context Android Context
-     * @param path 本地备份目标路径，可为null（使用默认路径）
-     * @param localOnly 是否仅备份到本地，跳过WebDav上传
-     */
+    /** 相同勾选共用归档，重试云端时不碰本地目录。 */
     private suspend fun runBackup(
         context: Context,
         path: String?,
         localOnly: Boolean,
-        onProgress: ((String) -> Unit)?
-    ) {
-        val localScope = BackupSelectorConfig.Scope.Local
-        val webDavScope = BackupSelectorConfig.Scope.WebDav
-        if (localOnly || BackupSelectorConfig.isSameSelection()) {
-            backup(
-                context = context,
-                path = path,
-                localOnly = localOnly,
-                scope = localScope,
-                copyToLocal = true,
-                onProgress = onProgress
-            )
-        } else {
-            // 本地：按本地勾选打包，保存到本地备份目录
-            backup(
-                context = context,
-                path = path,
-                localOnly = true,
-                scope = localScope,
-                copyToLocal = true,
-                onProgress = onProgress
-            )
-            // 云端：按云端勾选另打一个包上传，不再覆盖本地备份文件
-            backup(
-                context = context,
-                path = null,
-                localOnly = false,
-                scope = webDavScope,
-                copyToLocal = false,
-                onProgress = onProgress
-            )
+        onProgress: ((String) -> Unit)?,
+        cloudOnly: Boolean = false,
+    ): BackupResult {
+        val now = System.currentTimeMillis()
+        LocalConfig.lastBackupAttempt = now
+        val cloud = !localOnly && (cloudOnly || !appCtx.getPrefString(PreferKey.webDavAccount).isNullOrBlank())
+        val encrypt = AppConfig.backupEncrypt
+        val password = LocalConfig.password
+        fun checkProtection(forCloud: Boolean) {
+            if (password != LocalConfig.password || (forCloud && encrypt != AppConfig.backupEncrypt)) {
+                throw BackupProtectionException()
+            }
         }
+        var uploadBackgrounds = false
+        val result = runBackupTargets(
+            local = !cloudOnly,
+            cloud = cloud,
+            sameSelection = BackupSelectorConfig.isSameSelection(),
+            prepare = { scope -> uploadBackgrounds = prepareArchive(scope, onProgress) },
+            localCopy = {
+                checkProtection(forCloud = false)
+                onProgress?.invoke(BackupInfoHelper.getDisplayName("copyBackup"))
+                val name = if (AppConfig.onlyLatestBackup) getLatestZipFileName() else getNowZipFileName()
+                when {
+                    path.isNullOrBlank() -> copyBackup(checkNotNull(context.getExternalFilesDir(null)), name)
+                    path.isContentScheme() -> copyBackup(context, path.toUri(), name)
+                    else -> {
+                        copyBackup(File(path), name)
+                        cleanupLocalBackups(path, AppConfig.backupKeepCount, AppConfig.onlyLatestBackup)
+                    }
+                }
+            },
+            cloudCopy = {
+                onProgress?.invoke(BackupInfoHelper.getDisplayName("webDavBackup"))
+                if (!AppWebDav.isOk && io.legado.app.utils.NetworkUtils.isAvailable()) AppWebDav.upConfig()
+                checkProtection(forCloud = true)
+                val status = AppWebDav.backUpWebDav(getNowZipFileName())
+                // 加密包已经包含背景图，不另传未加密的副本。
+                if (uploadBackgrounds && status.canUploadBackgrounds(AppConfig.backupEncrypt)) {
+                    onProgress?.invoke(BackupInfoHelper.getDisplayName("webDavBackgroundImages"))
+                    AppWebDav.upBgs(getBackgroundImageFiles().toTypedArray())
+                }
+                status
+            },
+            cleanup = ::clearWorkspace,
+        )
+        val finished = System.currentTimeMillis()
+        if (result.local.success) LocalConfig.lastLocalBackupSuccess = finished
+        if (result.cloud.success) {
+            LocalConfig.lastCloudBackupSuccess = finished
+            LocalConfig.backupRetryCount = 0
+        } else if (cloud) {
+            LocalConfig.backupRetryCount++
+        }
+        if (result.local.success || result.cloud.success) LocalConfig.lastBackup = finished
+        if ((!cloudOnly && !result.local.success) || (cloud && !result.cloud.success)) {
+            AppLog.put("备份结果 local=${result.local} cloud=${result.cloud}")
+        }
+        return result
     }
 
-    /**
-     * 核心备份逻辑
-     * 
-     * 执行步骤：
-     * 1. 清理旧的临时文件
-     * 2. 导出数据库数据到JSON文件
-     * 3. 导出SharedPreferences配置
-     * 4. 打包成ZIP文件
-     * 5. 复制到目标目录
-     * 6. 上传到WebDav（如果配置且非仅本地模式）
-     * 7. 清理临时文件
-     * 
-     * @param context Android Context
-     * @param path 备份目标路径
-     * @param localOnly 是否仅备份到本地，跳过WebDav上传
-     * @param scope 本次打包使用哪个备份目标的勾选结果
-     * @param copyToLocal 是否把打包结果复制到本地备份目录
-     */
-    private suspend fun backup(
-        context: Context,
-        path: String?,
-        localOnly: Boolean = false,
-        scope: BackupSelectorConfig.Scope = BackupSelectorConfig.Scope.Local,
-        copyToLocal: Boolean = true,
-        onProgress: ((String) -> Unit)? = null
-    ) {
-        LogUtils.d(TAG, "开始备份 path:$path")
-        val now = System.currentTimeMillis()
-        LocalConfig.lastBackup = now
-        LocalConfig.lastBackupAttempt = now
+    /** 打包成功后才允许写入任一目标。返回是否选择了背景图。 */
+    private suspend fun prepareArchive(
+        scope: BackupSelectorConfig.Scope,
+        onProgress: ((String) -> Unit)?,
+    ): Boolean {
+        clearWorkspace()
+        check(File(backupPath).mkdirs())
         val aes = BackupAES()
-        FileUtils.delete(backupPath)
 
         val selectedFiles = BackupSelectorConfig.getSelectedFileNames(scope)
 
@@ -637,9 +626,7 @@ object Backup {
         if (selectedFiles.contains("servers.json")) {
             onProgress?.invoke(BackupInfoHelper.getDisplayName("servers.json"))
             GSON.toJson(appDb.serverDao.all).let { json ->
-                aes.runCatching {
-                    encryptBase64(json)
-                }.getOrDefault(json).let {
+                protectBackupField { aes.encryptBase64(json) }.let {
                     FileUtils.createFileIfNotExist(backupPath + File.separator + "servers.json")
                         .writeText(it)
                 }
@@ -696,52 +683,19 @@ object Backup {
         // 导出SharedPreferences配置（应用主配置）
         if (selectedFiles.contains("config.xml")) {
             onProgress?.invoke(BackupInfoHelper.getDisplayName("config.xml"))
-            appCtx.getSharedPreferences(backupPath, "config")?.let { sp ->
-                val edit = sp.edit()
-                edit.clear()
-                appCtx.defaultSharedPreferences.all.forEach { (key, value) ->
-                    if (BackupConfig.keyIsNotIgnore(key)) {
-                        when (key) {
-                            // WebDav密码需要加密存储
-                            PreferKey.webDavPassword -> {
-                                edit.putString(key, aes.runCatching {
-                                    encryptBase64(value.toString())
-                                }.getOrDefault(value.toString()))
-                            }
-
-                            else -> when (value) {
-                                is Int -> edit.putInt(key, value)
-                                is Boolean -> edit.putBoolean(key, value)
-                                is Long -> edit.putLong(key, value)
-                                is Float -> edit.putFloat(key, value)
-                                is String -> edit.putString(key, value)
-                            }
-                        }
-                    }
-                }
-                edit.commit()
-            }
+            writeBackupPreferences(
+                File(backupPath, "config.xml"),
+                appCtx.defaultSharedPreferences.all.filterKeys { BackupConfig.keyIsNotIgnore(it) },
+            ) { aes.encryptBase64(it) }
         }
 
         currentCoroutineContext().ensureActive()
-
-        // 导出视频播放配置
         if (selectedFiles.contains("videoConfig.xml")) {
             onProgress?.invoke(BackupInfoHelper.getDisplayName("videoConfig.xml"))
-            appCtx.getSharedPreferences(backupPath, "videoConfig")?.let { sp ->
-                sp.edit(commit = true) {
-                    clear()
-                    appCtx.getSharedPreferences(VIDEO_PREF_NAME, Context.MODE_PRIVATE).all.forEach { (key, value) ->
-                        when (value) {
-                            is Int -> putInt(key, value)
-                            is Boolean -> putBoolean(key, value)
-                            is Long -> putLong(key, value)
-                            is Float -> putFloat(key, value)
-                            is String -> putString(key, value)
-                        }
-                    }
-                }
-            }
+            writeBackupPreferences(
+                File(backupPath, "videoConfig.xml"),
+                appCtx.getSharedPreferences(VIDEO_PREF_NAME, Context.MODE_PRIVATE).all,
+            ) { aes.encryptBase64(it) }
         }
 
         currentCoroutineContext().ensureActive()
@@ -770,76 +724,10 @@ object Backup {
         // 清单最后写，保证记录的就是实际要打包的内容
         writeManifest(backupPath, scope)
 
-        val zipFileName = getNowZipFileName()
         val paths = getBackupPaths()
-        FileUtils.delete(zipFilePath)
-        FileUtils.delete(zipFilePath.replace("tmp_", ""))
-
-        // 根据配置决定使用固定文件名还是带日期的文件名
-        val backupFileName = if (AppConfig.onlyLatestBackup) {
-            getLatestZipFileName()
-        } else {
-            zipFileName
-        }
-
         onProgress?.invoke(BackupInfoHelper.getDisplayName("zip"))
-        if (ZipUtils.zipFiles(paths, zipFilePath)) {
-            onProgress?.invoke(BackupInfoHelper.getDisplayName("copyBackup"))
-            // 复制到目标目录（云端专用打包不写本地）
-            if (copyToLocal) {
-                when {
-                    path.isNullOrBlank() -> {
-                        copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
-                    }
-
-                    path.isContentScheme() -> {
-                        copyBackup(context, path.toUri(), backupFileName)
-                    }
-
-                    else -> {
-                        copyBackup(File(path), backupFileName)
-                    }
-                }
-                LocalConfig.lastLocalBackupSuccess = System.currentTimeMillis()
-                if (!path.isNullOrBlank() && !path.isContentScheme()) {
-                    cleanupLocalBackups(
-                        path = path,
-                        keep = AppConfig.backupKeepCount,
-                        onlyLatest = AppConfig.onlyLatestBackup,
-                    )
-                }
-            }
-
-            // 上传到WebDav云端（仅本地模式时跳过）
-            if (!localOnly) {
-                try {
-                    onProgress?.invoke(BackupInfoHelper.getDisplayName("webDavBackup"))
-                    AppWebDav.backUpWebDav(zipFileName)
-                    LocalConfig.lastCloudBackupSuccess = System.currentTimeMillis()
-                    LocalConfig.backupRetryCount = 0
-                } catch (e: Exception) {
-                    LocalConfig.backupRetryCount = LocalConfig.backupRetryCount + 1
-                    AppLog.put("上传备份至webdav失败\n$e", e)
-                }
-            }
-        }
-
-        // 清理临时文件
-        onProgress?.invoke(BackupInfoHelper.getDisplayName("clearBackupCache"))
-        FileUtils.delete(backupPath)
-        FileUtils.delete(zipFilePath)
-
-        currentCoroutineContext().ensureActive()
-
-        // 上传背景图片到WebDav（仅本地模式时跳过，且需本次备份包含背景图片）
-        if (!localOnly && selectedFiles.contains("bg")) {
-            try {
-                onProgress?.invoke(BackupInfoHelper.getDisplayName("webDavBackgroundImages"))
-                AppWebDav.upBgs(getBackgroundImageFiles().toTypedArray())
-            } catch (e: Exception) {
-                AppLog.put("上传背景图片至webdav失败\n${e.localizedMessage}", e)
-            }
-        }
+        check(ZipUtils.zipFiles(paths, zipFilePath))
+        return selectedFiles.contains("bg")
     }
 
     /**
@@ -930,32 +818,13 @@ object Backup {
     @Suppress("SameParameterValue")
     private fun copyBackup(context: Context, uri: Uri, fileName: String) {
         val treeDoc = DocumentFile.fromTreeUri(context, uri)!!
-        treeDoc.findFile(fileName)?.delete()
-        val fileDoc = treeDoc.createFile("", fileName)
-        if (fileDoc == null) {
-            LogUtils.e(
-                TAG,
-                "copyBackup SAF 创建文件失败: uri=$uri, fileName=$fileName, " +
-                    "canWrite=${treeDoc.canWrite()}, " +
-                    "isDirectory=${treeDoc.isDirectory}, " +
-                    "exists=${treeDoc.exists()}, " +
-                    "children=${treeDoc.listFiles().size}"
-            )
-            throw NoStackTraceException("创建文件失败")
-        }
-        val outputS = fileDoc.openOutputStream()
-        if (outputS == null) {
-            LogUtils.e(
-                TAG,
-                "copyBackup SAF 打开OutputStream失败: uri=$uri, fileName=$fileName, " +
-                    "fileExists=${fileDoc.exists()}, fileCanWrite=${fileDoc.canWrite()}"
-            )
-            throw NoStackTraceException("打开OutputStream失败")
-        }
-        outputS.use {
-            FileInputStream(zipFilePath).use { inputS ->
-                inputS.copyTo(outputS)
-            }
+        val previous = treeDoc.findFile(fileName)
+        val created = writeExport(context, treeDoc, fileName, ::copyArchive)
+        // SAF 无可靠的原子替换，先验证新副本。改名失败时保留带序号的可恢复版本。
+        if (previous?.isFile == true && previous.uri != created.uri &&
+            previous.delete() && !created.renameTo(fileName)
+        ) {
+            AppLog.put("存储提供方不支持改名，已保留新的备份副本")
         }
     }
 
@@ -969,12 +838,13 @@ object Backup {
     @Throws(Exception::class)
     @Suppress("SameParameterValue")
     private fun copyBackup(rootFile: File, fileName: String) {
-        FileInputStream(File(zipFilePath)).use { inputS ->
-            val file = FileUtils.createFileIfNotExist(rootFile, fileName)
-            FileOutputStream(file).use { outputS ->
-                inputS.copyTo(outputS)
-            }
-        }
+        check(rootFile.isDirectory || rootFile.mkdirs())
+        writeExport(File(rootFile, fileName), ::copyArchive)
+    }
+
+    private fun copyArchive(output: java.io.OutputStream) {
+        val source = File(zipFilePath)
+        source.inputStream().use { check(it.copyTo(output) == source.length()) }
     }
 
     /**
@@ -1178,7 +1048,7 @@ object Backup {
         // 调用方（Restore）已持有 workMutex，这里不能再取锁（Mutex 不可重入）
         return run {
             val staging = appCtx.filesDir.getFile("pre_restore_stage")
-            FileUtils.delete(staging)
+            check(!staging.exists() || staging.deleteRecursively())
             staging.createFolderIfNotExist()
             val stagingPath = staging.absolutePath
             var result: File? = null
@@ -1215,7 +1085,7 @@ object Backup {
                 }
                 writeListToJson(chapters, "bookChapter.json", stagingPath, onProgress)
                 GSON.toJson(appDb.serverDao.all).let { json ->
-                    val text = BackupAES().runCatching { encryptBase64(json) }.getOrDefault(json)
+                    val text = protectBackupField { BackupAES().encryptBase64(json) }
                     File(staging, "servers.json").writeText(text)
                 }
                 writeManifest(stagingPath, BackupSelectorConfig.Scope.Local)
@@ -1234,7 +1104,7 @@ object Backup {
                     result = target
                 }
             } finally {
-                FileUtils.delete(staging)
+                if (!staging.deleteRecursively()) AppLog.put("快照暂存清理失败")
             }
             result
         }
@@ -1271,12 +1141,30 @@ object Backup {
             }
     }
 
-    /**
-     * 清理备份缓存
-     * 删除临时目录和临时ZIP文件
-     */
-    fun clearCache() {
-        FileUtils.delete(backupPath)
-        FileUtils.delete(zipFilePath)
+    internal val webArchivePrefix = "web_backup_${java.util.UUID.randomUUID()}_"
+
+    /** 启动时只回收旧进程遗留的网页备份，当前进程可能仍有下载请求等待打开文件。 */
+    suspend fun clearCache() = workMutex.withLock {
+        clearWorkspace()
+        appCtx.cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("web_backup_") && !file.name.startsWith(webArchivePrefix) &&
+                file.extension == "zip" && file.isFile && !file.delete()
+            ) AppLog.put("网页备份清理失败")
+        }
+        val leftovers = listOf(
+            File(appCtx.filesDir, "pre_restore_stage"),
+            File(appCtx.filesDir, "web_backup"),
+            File(appCtx.externalFiles, "web_backup_tmp.zip"),
+        )
+        for (file in leftovers) {
+            if (file.exists() && !file.deleteRecursively()) AppLog.put("备份暂存清理失败")
+        }
+    }
+
+    private fun clearWorkspace() {
+        for (path in listOf(backupPath, zipFilePath, "$zipFilePath.enc")) {
+            val file = File(path)
+            if (file.exists() && !file.deleteRecursively()) AppLog.put("备份暂存清理失败")
+        }
     }
 }

@@ -6,18 +6,21 @@
 
 ## 当前 workflows
 
-| 文件 | 名称 | 触发 | 职责 |
-| --- | --- | --- | --- |
-| `test.yml` | Main Build and Release | `main` push 或选择 `main` 手动运行 | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug。构建通过后由 `publish` 发布到 GitHub Releases。 |
-| `lint.yaml` | Quick Lint and Compile | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。该步骤失败时，把编译错误、AAPT 错误、测试失败摘要和 Lint 错误写成该作业页面上公开可见的注解（步骤日志需登录查看）。 |
-| `build-onlyDebug.yaml` | Build PR and Debug APKs | 目标为 `main` 的 PR 或手动运行 | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。 |
-| `web.yml` | Build Web | APK 工作流调用或手动运行 | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。 |
+| 文件                    | 名称                     | 触发                                             | 职责                                                                                                                                                                                         |
+| ----------------------- | ------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test.yml`              | Main Build and Release   | `main` push 或选择 `main` 手动运行               | 调用质量检查和 Web 构建，再打 3 个 Release flavor 与 AppMax Debug。构建通过后由 `publish` 发布到 GitHub Releases。                                                                           |
+| `lint.yaml`             | Quick Lint and Compile   | 功能分支 push、目标为 `main` 的 PR、发布流程调用 | 运行 commitlint、帮助映射、可选格式检查、AppMax JVM 单测与 Android lint。该步骤失败时，把编译错误、AAPT 错误、测试失败摘要和 Lint 错误写成该作业页面上公开可见的注解（步骤日志需登录查看）。 |
+| `build-onlyDebug.yaml`  | Build PR and Debug APKs  | 目标为 `main` 的 PR 或手动运行                   | 构建同一提交的 Web 产物与四种 APK 变体，作为运行产物供调试下载。                                                                                                                             |
+| `reader-regression.yml` | Reader device regression | 手动选择分支运行                                 | 用 JDK 17 在 API 23、26、29、31、34 模拟器运行 AppMax Debug 的 `ReaderRegressionTest`。报告按提交 SHA 和 API 分开上传，不触发发布。                                                          |
+| `web.yml`               | Build Web                | APK 工作流调用或手动运行                         | 生成并上传 `web-assets`；同一运行的 APK job 下载该产物。                                                                                                                                     |
 
 本地 `main` 提交后，经用户授权推送和发布，以快进方式推送到 `origin/main`。这次 push 自动执行质量检查、Web 构建和 APK 打包，通过后发布正式版。产物也可在该次 Actions 运行中下载。Web 和 Android 同时变化时只执行一次 APK 构建矩阵。需要预发布时，在同一工作流中选择 `main` 并手动运行。
 
 用户下载入口为 [本仓库 GitHub Releases](https://github.com/letmedothis/Legado_Max/releases)。Actions 工件用于跨 job 交付 APK 和保留测试报告、混淆映射等诊断材料。发版前会核对三个 Release 变体各含三个 ABI，以及一个通用 Debug APK。
 
 质量检查、Web 构建、版本准备、APK 打包或发布任一环节失败时，`Generate failure report` 会在同一次发布运行里自动执行。运行页的 Summary 显示失败步骤及日志链接，Artifacts 中的 `failure-report` 收录摘要和本次运行可取得的单测、Android Lint 报告。失败的质量检查仍会阻止打包与发布。
+
+设备回归只检查配置序列化、写入失败保护、媒体信息过滤、操作标签和大图采样。位图分配量不能代表进程峰值内存。读屏、锁屏、系统目录提供方和网页下载仍需单独验证。
 
 ## 版本编号
 
@@ -53,12 +56,12 @@ CI 里用到的检查工具分散在各 workflow 中，这里集中登记，方�
 
 | 工具 / 检查项                  | 作用                                                                                                             | 配置位置                                                                                                                                           | 在 CI 中的使用                                                                                          | 状态                                                                                     |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| commitlint                     | 提交消息规范（Conventional Commits，中文）                                                                       | `.commitlintrc.js`（含 `ignores` 放行历史遗留裸「更新日志」）                                                                                      | lint.yaml「Check Commit Messages」，`commitlint 从 PR 基线或推送前提交检查到 HEAD`                           | 硬性必过                                                                                 |
+| commitlint                     | 提交消息规范（Conventional Commits，中文）                                                                       | `.commitlintrc.js`（含 `ignores` 放行历史遗留裸「更新日志」）                                                                                      | lint.yaml「Check Commit Messages」，`commitlint 从 PR 基线或推送前提交检查到 HEAD`                      | 硬性必过                                                                                 |
 | husky + lint-staged + prettier | 本地 git 钩子：commit-msg 调 commitlint、pre-commit 对 js/ts/jsx/tsx/vue/md 跑 prettier + help-doc-sync 映射校验 | `.husky/`、`package.json` 的 `lint-staged` 段                                                                                                      | 仅本地生效（CI 不跑 prettier，`npm ci --ignore-scripts` 是为了跑 commitlint）                           | 硬性（本地）                                                                             |
 | spotless + ktlint              | Kotlin 格式检查（尾随逗号、导入、换行等）                                                                        | 根 `build.gradle` 的 `spotless` 块（`ratchetFrom origin/main`；`editorConfigOverride` 关闭的多项冲突规则清单见 build-commands.md Kotlin 格式一节） | lint.yaml「Kotlin Format Check」，`./gradlew spotlessCheck`                                             | **可选**（`continue-on-error`，只警示不阻塞；本地可 `./gradlew spotlessApply` 自动修复） |
-| Android Lint                   | 静态分析（可用性 / 性能 / API 兼容等）                                                                           | 模块 `build.gradle`（`lint` 选项）                                                                                                                 | lint.yaml「AppMax JVM Unit Tests and Android Lint」，`:app:lintAppMaxDebug`                                                       | 硬性必过                                                                                 |
+| Android Lint                   | 静态分析（可用性 / 性能 / API 兼容等）                                                                           | 模块 `build.gradle`（`lint` 选项）                                                                                                                 | lint.yaml「AppMax JVM Unit Tests and Android Lint」，`:app:lintAppMaxDebug`                             | 硬性必过                                                                                 |
 | help-doc-sync                  | 校验 `docs/help-doc-sync/map.json` 映射的有效性                                                                  | `docs/help-doc-sync/`（机制说明见该目录 `pre-commit-hook自动运行机制.md`）                                                                         | lint.yaml「Help Doc Map Verify」，`node scripts/help-doc-sync.mjs --verify`；同时为本地 pre-commit 钩子 | 硬性必过                                                                                 |
-| JVM 单元测试 | 纯函数与 ViewModel 单测 | `app/src/test/java/` | lint.yaml「AppMax JVM Unit Tests and Android Lint」，任务为 `:app:testAppMaxDebugUnitTest` | 硬性必过 |
+| JVM 单元测试                   | 纯函数与 ViewModel 单测                                                                                          | `app/src/test/java/`                                                                                                                               | lint.yaml「AppMax JVM Unit Tests and Android Lint」，任务为 `:app:testAppMaxDebugUnitTest`              | 硬性必过                                                                                 |
 
 配套说明：
 

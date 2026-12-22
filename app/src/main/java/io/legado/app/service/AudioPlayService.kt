@@ -30,6 +30,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.constant.IntentAction
 import io.legado.app.constant.NotificationId
+import io.legado.app.constant.PreferKey
 import io.legado.app.constant.Status
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.MediaHelp
@@ -44,8 +45,10 @@ import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.AnalyzeUrl.Companion.getMediaSource
 import io.legado.app.receiver.MediaButtonReceiver
 import io.legado.app.ui.book.audio.AudioPlayActivity
+import io.legado.app.utils.AudioDetails
 import io.legado.app.utils.activityPendingIntent
 import io.legado.app.utils.broadcastPendingIntent
+import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.isJsonArray
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.printOnDebug
@@ -132,12 +135,27 @@ class AudioPlayService : BaseService(),
     private var cover: Bitmap =
         BitmapFactory.decodeResource(appCtx.resources, R.drawable.icon_read_book)
 
+    // 后台通知任务可能交错，构建与发送使用同一把锁，避免旧内容覆盖隐私模式。
+    private val notificationLock = Any()
+
+    private val privacyListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (isRun && (key == null || key == PreferKey.hideAudioDetails)) {
+            upMediaMetadata()
+            upAudioPlayNotification()
+        }
+    }
+
+    private fun details(hidden: Boolean) = AudioDetails.forDisplay(
+        hidden, AudioPlay.book?.name, AudioPlay.durChapter?.title, AudioPlay.book?.author
+    )
+
     override fun onCreate() {
         super.onCreate()
         isRun = true
         exoPlayer.addListener(this)
         AudioPlay.registerService(this)
         initMediaSession()
+        defaultSharedPreferences.registerOnSharedPreferenceChangeListener(privacyListener)
         initBroadcastReceiver()
         upMediaSessionPlaybackState(PlaybackStateCompat.STATE_PLAYING)
         doDs()
@@ -208,6 +226,7 @@ class AudioPlayService : BaseService(),
     }
 
     override fun onDestroy() {
+        defaultSharedPreferences.unregisterOnSharedPreferenceChangeListener(privacyListener)
         if (!pause) {
             AudioPlay.flushReadTime()
         }
@@ -432,11 +451,15 @@ class AudioPlayService : BaseService(),
     }
 
     private fun upMediaMetadata() {
+        val hidden = AppConfig.hideAudioDetails
+        val display = details(hidden)
         val metadata = MediaMetadataCompat.Builder()
-            .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, cover)
-            .putText(MediaMetadataCompat.METADATA_KEY_TITLE, AudioPlay.durChapter?.title ?: "null")
-            .putText(MediaMetadataCompat.METADATA_KEY_ARTIST, AudioPlay.book?.name ?: "null")
-            .putText(MediaMetadataCompat.METADATA_KEY_ALBUM, AudioPlay.book?.author ?: "null")
+            .apply {
+                if (!hidden) putBitmap(MediaMetadataCompat.METADATA_KEY_ART, cover)
+            }
+            .putText(MediaMetadataCompat.METADATA_KEY_TITLE, display.chapter ?: getString(R.string.audio))
+            .putText(MediaMetadataCompat.METADATA_KEY_ARTIST, display.book.orEmpty())
+            .putText(MediaMetadataCompat.METADATA_KEY_ALBUM, display.author.orEmpty())
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, validDurationMs().toLong())
             .build()
         mediaSessionCompat.setMetadata(metadata)
@@ -681,8 +704,10 @@ class AudioPlayService : BaseService(),
 
             else -> getString(R.string.audio_play_t)
         }
-        nTitle += ": ${AudioPlay.book?.name}"
-        var nSubtitle = AudioPlay.durChapter?.title
+        val hidden = AppConfig.hideAudioDetails
+        val display = details(hidden)
+        nTitle = display.title(nTitle)
+        var nSubtitle = display.chapter
         if (nSubtitle.isNullOrEmpty()) {
             nSubtitle = getString(R.string.audio_play_s)
         }
@@ -697,7 +722,7 @@ class AudioPlayService : BaseService(),
             .setContentIntent(
                 activityPendingIntent<AudioPlayActivity>("activity")
             )
-        builder.setLargeIcon(cover)
+        if (!hidden) builder.setLargeIcon(cover)
         builder.addAction(
             R.drawable.ic_skip_previous,
             getString(R.string.previous),
@@ -736,15 +761,16 @@ class AudioPlayService : BaseService(),
                 .setShowActionsInCompactView(0, 1, 2)
                 .setMediaSession(mediaSessionCompat.sessionToken)
         )
-        builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        builder.setVisibility(if (hidden) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
         return builder
     }
 
     private fun upAudioPlayNotification() {
         upNotificationJob = execute {
             try {
-                val notification = createNotification()
-                notificationManager.notify(NotificationId.AudioPlayService, notification.build())
+                synchronized(notificationLock) {
+                    notificationManager.notify(NotificationId.AudioPlayService, createNotification().build())
+                }
             } catch (e: Exception) {
                 AppLog.put("创建音频播放通知出错,${e.localizedMessage}", e, true)
             }
@@ -757,8 +783,9 @@ class AudioPlayService : BaseService(),
     override fun startForegroundNotification() {
         execute {
             try {
-                val notification = createNotification()
-                startForeground(NotificationId.AudioPlayService, notification.build())
+                synchronized(notificationLock) {
+                    startForeground(NotificationId.AudioPlayService, createNotification().build())
+                }
             } catch (e: Exception) {
                 AppLog.put("创建音频播放通知出错,${e.localizedMessage}", e, true)
                 //创建通知出错不结束服务就会崩溃,服务必须绑定通知

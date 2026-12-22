@@ -95,6 +95,7 @@ import io.legado.app.utils.dpToPx
 import io.legado.app.utils.getCompatColor
 import io.legado.app.utils.getPrefInt
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -527,28 +528,47 @@ class MainActivity :
     /**
      * 用户隐私与协议
      */
-    private suspend fun privacyPolicy(): Boolean = suspendCancellableCoroutine sc@{ block ->
-        if (LocalConfig.privacyPolicyOk) {
-            block.resume(true)
-            return@sc
+    private suspend fun privacyPolicy(): Boolean {
+        if (LocalConfig.privacyPolicyOk) return true
+        val policy = loadStartupText("privacyPolicy.md") ?: run {
+            finish()
+            return false
         }
-        val privacyPolicy = String(assets.open("privacyPolicy.md").readBytes())
-        alert(getString(R.string.privacy_policy), privacyPolicy) {
-            positiveButton(R.string.agree) {
-                LocalConfig.privacyPolicyOk = true
-                block.resume(true)
-            }
-            negativeButton(R.string.refuse) {
-                finish()
-                block.resume(false)
+        return suspendCancellableCoroutine { block ->
+            alert(getString(R.string.privacy_policy), policy) {
+                positiveButton(R.string.agree) {
+                    LocalConfig.privacyPolicyOk = true
+                    block.resume(true)
+                }
+                negativeButton(R.string.refuse) {
+                    finish()
+                    block.resume(false)
+                }
+                onCancelled {
+                    finish()
+                    block.resume(false)
+                }
             }
         }
+    }
+
+    private suspend fun loadStartupText(path: String): String? {
+        val text = try {
+            readStartupText { assets.open(path) }
+        } catch (e: java.io.IOException) {
+            e.printOnDebug()
+            toastOnUi(R.string.startup_text_failed)
+            return null
+        }
+        // 文件读取期间用户可能已经切到后台，等界面可用再弹窗。
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        return text
     }
 
     /**
      * 版本更新日志
      */
-    private suspend fun upVersion() = suspendCancellableCoroutine sc@{ block ->
+    private suspend fun upVersion() {
         if (LocalConfig.versionCode == appInfo.versionCode) {
             if (AppConfig.autoUpdateVariant) {
                 if (LocalConfig.lastCheckUpdate + 24.hours.inWholeMilliseconds < System.currentTimeMillis()) {
@@ -561,26 +581,22 @@ class MainActivity :
                     LocalConfig.lastCheckUpdate = System.currentTimeMillis()
                 }
             }
-            block.resume(null)
-            return@sc
+            return
         }
-        LocalConfig.versionCode = appInfo.versionCode
-        if (LocalConfig.isFirstOpenApp) {
-            val help = String(assets.open("web/help/md/appHelp.md").readBytes())
-            val dialog = TextDialog(getString(R.string.help), help, TextDialog.Mode.MD)
-            dialog.setOnDismissListener {
-                block.resume(null)
-            }
-            showDialogFragment(dialog)
+        val dialog = if (LocalConfig.isFirstOpenApp) {
+            val help = loadStartupText("web/help/md/appHelp.md") ?: return
+            TextDialog(getString(R.string.help), help, TextDialog.Mode.MD)
         } else if (!BuildConfig.DEBUG) {
-            val log = String(assets.open("web/help/md/updateLog.md").readBytes())
-            val dialog = TextDialog(getString(R.string.update_log), log, TextDialog.Mode.MD, "updateLog")
-            dialog.setOnDismissListener {
-                block.resume(null)
-            }
-            showDialogFragment(dialog)
+            val log = loadStartupText("web/help/md/updateLog.md") ?: return
+            TextDialog(getString(R.string.update_log), log, TextDialog.Mode.MD, "updateLog")
         } else {
-            block.resume(null)
+            LocalConfig.markStartupDocumentsHandled(appInfo.versionCode)
+            return
+        }
+        suspendCancellableCoroutine<Unit> { block ->
+            dialog.setOnDismissListener { block.resume(Unit) }
+            showDialogFragment(dialog)
+            LocalConfig.markStartupDocumentsHandled(appInfo.versionCode)
         }
     }
 

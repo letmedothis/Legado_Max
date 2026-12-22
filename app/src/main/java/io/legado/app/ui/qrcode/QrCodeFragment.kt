@@ -26,8 +26,10 @@ class QrCodeFragment : BarcodeCameraScanFragment() {
     }
 
     override fun onScanResultCallback(result: AnalyzeResult<Result>) {
+        val host = activity as? QrCodeActivity ?: return
+        if (host.galleryActive || result.result?.text.isNullOrBlank()) return
         cameraScan.setAnalyzeImage(false)
-        (activity as? QrCodeActivity)?.onScanResultCallback(result.result)
+        host.onScanResultCallback(result.result)
     }
 
 }

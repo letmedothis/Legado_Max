@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_need_password">請先設定備份密碼，加密開啟時不能清空密碼。</string>
+    <string name="backup_target_failed">備份失敗，請檢查可用空間、權限和網路。</string>
+    <string name="backup_protection_failed">加密失敗，已停止備份。</string>
+    <string name="backup_not_requested">未執行</string>
+    <string name="backup_plain">已上傳（未加密整包）</string>
+    <string name="backup_encrypted">已加密上傳</string>
+    <string name="backup_same">內容未變化（未加密整包）</string>
+    <string name="backup_same_encrypted">內容未變化（已加密）</string>
+    <string name="backup_offline">網路無法使用</string>
+    <string name="backup_retry_cloud">僅重試雲端</string>
+    <string name="backup_outcome">本機 · %1$s\n雲端 · %2$s</string>
+</resources>

@@ -11,9 +11,16 @@
         android:title="@string/refresh"
         app:showAsAction="never" />
 
+    <item
+        android:id="@+id/menu_cookie_reveal"
+        android:enabled="false"
+        android:title="@string/privacy_cookie_show"
+        app:showAsAction="never" />
+
     <!-- 复制所有Cookie -->
     <item
         android:id="@+id/menu_copy_all"
+        android:enabled="false"
         android:title="@string/copy_all"
         app:showAsAction="never" />
 

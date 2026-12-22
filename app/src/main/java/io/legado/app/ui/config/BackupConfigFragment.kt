@@ -23,6 +23,8 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.BackupResult
+import io.legado.app.help.storage.BackupStatus
 import io.legado.app.help.storage.BackupConfig
 import io.legado.app.help.storage.BackupSelectorConfig
 import io.legado.app.help.storage.BookCacheSelectorConfig
@@ -137,6 +139,11 @@ class BackupConfigFragment : PreferenceFragment(),
                 editText.setSelection(editText.text.length)
             }
         }
+        findPreference<Preference>(PreferKey.backupEncrypt)?.setOnPreferenceChangeListener { _, value ->
+            val allowed = value != true || !LocalConfig.password.isNullOrBlank()
+            if (!allowed) appCtx.toastOnUi(R.string.backup_need_password)
+            allowed
+        }
         findPreference<EditTextPreference>(PreferKey.backupPassword)?.let { pref ->
             // 值存在 LocalConfig（隔离在 local_plus），不进默认 prefs、也不进 config.xml 备份
             pref.summary = backupPasswordSummary(LocalConfig.password)
@@ -147,6 +154,10 @@ class BackupConfigFragment : PreferenceFragment(),
             }
             pref.setOnPreferenceChangeListener { preference, value ->
                 val password = value?.toString()?.takeIf { it.isNotBlank() }
+                if (password == null && AppConfig.backupEncrypt) {
+                    appCtx.toastOnUi(R.string.backup_need_password)
+                    return@setOnPreferenceChangeListener false
+                }
                 LocalConfig.password = password
                 (preference as EditTextPreference).summary = backupPasswordSummary(password)
                 false
@@ -371,33 +382,64 @@ class BackupConfigFragment : PreferenceFragment(),
         }
     }
 
-    private fun backup(backupPath: String) {
-        waitDialog.setText(getString(R.string.fvd_restoring))
-        waitDialog.setOnCancelListener {
-            backupJob?.cancel()
-        }
-        waitDialog.show()
+    private fun backup(backupPath: String, cloudOnly: Boolean = false) {
+        val context = requireContext()
+        val prefix = getString(R.string.backup)
+        val localOnly = backupLocalOnly && !cloudOnly
         backupJob?.cancel()
-        val localOnly = backupLocalOnly
-        backupJob = lifecycleScope.launch {
+        waitDialog.setText(prefix)
+        waitDialog.setOnCancelListener { backupJob?.cancel() }
+        waitDialog.show()
+        backupJob = viewLifecycleOwner.lifecycleScope.launch {
+            val owner = currentCoroutineContext()[Job]
             try {
-                Backup.backupLocked(requireContext(), backupPath, localOnly = localOnly) { itemName ->
-                    updateWaitDialog(getString(R.string.backup), itemName)
+                val result = Backup.backupLocked(context, backupPath, localOnly, cloudOnly) { item ->
+                    activity?.runOnUiThread {
+                        if (owner?.isActive == true) waitDialog.setText("$prefix：$item")
+                    }
                 }
-                appCtx.toastOnUi(R.string.backup_success)
-            } catch (e: Throwable) {
+                showBackupResult(result, backupPath)
+            } catch (e: Exception) {
                 ensureActive()
-                AppLog.put("备份出错\n${e.localizedMessage}", e)
-                appCtx.toastOnUi(
-                    appCtx.getString(
-                        R.string.backup_fail,
-                        e.localizedMessage
-                    )
-                )
+                AppLog.put("备份失败 ${e.javaClass.simpleName}")
+                appCtx.toastOnUi(R.string.backup_target_failed)
             } finally {
-                ensureActive()
-                waitDialog.dismiss()
+                if (backupJob === owner) waitDialog.dismiss()
             }
+        }
+    }
+
+    private fun showBackupResult(result: BackupResult, path: String) {
+        fun label(status: BackupStatus, cloud: Boolean) = getString(
+            when (status) {
+                BackupStatus.SAVED -> if (cloud) R.string.backup_plain else R.string.backup_success
+                BackupStatus.ENCRYPTED -> R.string.backup_encrypted
+                BackupStatus.UNCHANGED -> R.string.backup_same
+                BackupStatus.UNCHANGED_ENCRYPTED -> R.string.backup_same_encrypted
+                BackupStatus.OFFLINE -> R.string.backup_offline
+                BackupStatus.UNAUTHORIZED -> R.string.webdav_application_authorization_error
+                BackupStatus.PASSWORD_REQUIRED -> R.string.backup_need_password
+                BackupStatus.PROTECTION_FAILED -> R.string.backup_protection_failed
+                BackupStatus.FAILED -> R.string.backup_target_failed
+                BackupStatus.SKIPPED -> R.string.backup_not_requested
+            }
+        )
+        val summary = getString(
+            R.string.backup_outcome, label(result.local, false), label(result.cloud, true)
+        )
+        val retryCloud = !result.cloud.success && result.cloud != BackupStatus.SKIPPED
+        if (retryCloud || result.local == BackupStatus.FAILED || result.local == BackupStatus.PROTECTION_FAILED) {
+            alert(R.string.backup) {
+                setMessage(summary)
+                if (retryCloud) {
+                    positiveButton(R.string.backup_retry_cloud) { backup(path, cloudOnly = true) }
+                    negativeButton(R.string.cancel)
+                } else {
+                    positiveButton(android.R.string.ok)
+                }
+            }
+        } else {
+            appCtx.toastOnUi(summary)
         }
     }
 

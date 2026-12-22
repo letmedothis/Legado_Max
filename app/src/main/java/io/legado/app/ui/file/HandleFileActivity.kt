@@ -45,7 +45,9 @@ class HandleFileActivity :
                 if (uri.isContentScheme()) {
                     val modeFlags =
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    contentResolver.takePersistableUriPermission(uri, modeFlags)
+                    if (mode != HandleFileContract.EXPORT) {
+                        contentResolver.takePersistableUriPermission(uri, modeFlags)
+                    }
                 }
                 onResult(Intent().setData(uri))
             } ?: finish()
@@ -110,9 +112,21 @@ class HandleFileActivity :
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         mode = intent.getIntExtra("mode", 0)
-        viewModel.errorLiveData.observe(this) {
-            toastOnUi(it)
-            finish()
+        if (mode == HandleFileContract.EXPORT) {
+            if (viewModel.exportData == null) viewModel.exportData = getFileData()
+            if (viewModel.exportData == null) {
+                toastOnUi(R.string.ux_export_expired)
+                finish()
+                return
+            }
+            viewModel.result.observe(this) { uri ->
+                setResult(RESULT_OK, Intent().setData(uri))
+                finish()
+            }
+            viewModel.failure.observe(this) { error ->
+                if (error != null) showExportFailure(error)
+            }
+            if (viewModel.running || viewModel.failure.value != null || viewModel.result.value != null) return
         }
         val allowExtensions = intent.getStringArrayExtra("allowExtensions")
         val customActions = intent.getJsonArray<SelectItem<Int>>("otherActions")
@@ -152,17 +166,7 @@ class HandleFileActivity :
         alert(title) {
             items(selectList) { _, item, _ ->
                 when (item.value) {
-                    HandleFileContract.DIR -> kotlin.runCatching {
-                        selectDocTree.launch()
-                    }.onFailure {
-                        AppLog.put(getString(R.string.open_sys_dir_picker_error), it, true)
-                        checkPermissions {
-                            FilePickerDialog.show(
-                                supportFragmentManager,
-                                mode = HandleFileContract.DIR
-                            )
-                        }
-                    }
+                    HandleFileContract.DIR -> chooseDirectory()
 
                     // IMAGE 模式：系统文件选择器使用多选，失败时降级为单选再降级为自带选择器
                     HandleFileContract.FILE -> {
@@ -225,13 +229,7 @@ class HandleFileActivity :
                         }
                     }
 
-                    111 -> getFileData()?.let {
-                        viewModel.upload(it.first, it.second, it.third) { url ->
-                            val uri = url.toUri()
-                            setResult(RESULT_OK, Intent().setData(uri))
-                            finish()
-                        }
-                    }
+                    111 -> viewModel.export(null)
 
                     112 -> checkPermissions { // 手动输入目录路径
                         showInputDirectoryDialog()
@@ -267,6 +265,29 @@ class HandleFileActivity :
         }
     }
 
+    private fun chooseDirectory() {
+        runCatching {
+            selectDocTree.launch()
+        }.onFailure {
+            AppLog.put(getString(R.string.open_sys_dir_picker_error), it, true)
+            checkPermissions {
+                FilePickerDialog.show(supportFragmentManager, mode = HandleFileContract.DIR)
+            }
+        }
+    }
+
+    private fun showExportFailure(error: Int) {
+        alert(viewModel.exportData?.first, getString(error)) {
+            positiveButton(R.string.retry) { viewModel.retry() }
+            neutralButton(R.string.select_folder) {
+                viewModel.failure.value = null
+                chooseDirectory()
+            }
+            cancelButton { finish() }
+            onCancelled { finish() }
+        }
+    }
+
     private fun showInputDirectoryDialog() {
         val alertBinding = DialogEditTextBinding.inflate(layoutInflater).apply {
             editView.hint = getString(R.string.enter_directory_path)
@@ -278,6 +299,7 @@ class HandleFileActivity :
                 val inputPath = alertBinding.editView.text.toString()
                 if (inputPath.isBlank()) {
                     toastOnUi(getString(R.string.empty_directory_input))
+                    showInputDirectoryDialog()
                     return@okButton
                 }
                 val file = File(inputPath)
@@ -289,12 +311,11 @@ class HandleFileActivity :
                     onResult(Intent().setData(Uri.fromFile(file)))
                 } else {
                     toastOnUi(getString(R.string.invalid_directory))
+                    showInputDirectoryDialog()
                 }
             }
-            onDismiss {
-                finish()
-            }
-            cancelButton()
+            onCancelled { finish() }
+            cancelButton { finish() }
         }
     }
 
@@ -353,6 +374,7 @@ class HandleFileActivity :
     }
 
     private fun getFileData(): Triple<String, Any, String>? {
+        viewModel.exportData?.let { return it }
         val fileName = intent.getStringExtra("fileName")
         val file = intent.getStringExtra("fileKey")?.let {
             IntentData.get<Any>(it)
@@ -470,12 +492,7 @@ class HandleFileActivity :
             return
         }
         if (mode == HandleFileContract.EXPORT) {
-            getFileData()?.let { fileData ->
-                viewModel.saveToLocal(uri, fileData.first, fileData.second) { savedUri ->
-                    setResult(RESULT_OK, Intent().setData(savedUri))
-                    finish()
-                }
-            }
+            viewModel.export(uri)
         } else {
             data.putExtra("value", intent.getStringExtra("value"))
             setResult(RESULT_OK, data)

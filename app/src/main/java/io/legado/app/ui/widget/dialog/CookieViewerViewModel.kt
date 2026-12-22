@@ -6,7 +6,6 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import io.legado.app.base.BaseViewModel
 import io.legado.app.help.http.CookieStore
-import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.splitNotBlank
 
 /**
@@ -27,9 +26,6 @@ class CookieViewerViewModel(application: Application) : BaseViewModel(applicatio
     fun loadCookies(url: String): LiveData<List<String>> {
         execute {
             val cookies = mutableListOf<String>()
-            
-            // 获取域名
-            val domain = NetworkUtils.getSubDomain(url)
             
             // 从CookieStore获取HTTP层的Cookie（持久化存储）
             val httpCookie = CookieStore.getCookie(url)
@@ -55,11 +51,6 @@ class CookieViewerViewModel(application: Application) : BaseViewModel(applicatio
                         cookies.add(trimmed)
                     }
                 }
-            }
-            
-            // 如果没有任何Cookie，显示提示信息
-            if (cookies.isEmpty()) {
-                cookies.add("当前网页没有 Cookie")
             }
             
             _cookiesLiveData.postValue(cookies)

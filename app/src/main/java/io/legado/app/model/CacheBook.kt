@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +73,7 @@ object CacheBook {
         if (cacheBook != null) {
             //存在时更新,书源可能会变化,必须更新
             cacheBook.bookSource = bookSource
+            cacheBook.invalidateChapters()
             cacheBook.book = book
             return cacheBook
         }
@@ -93,6 +95,7 @@ object CacheBook {
         if (cacheBook != null) {
             //存在时更新,书源可能会变化,必须更新
             cacheBook.bookSource = bookSource
+            cacheBook.invalidateChapters()
             cacheBook.book = book
             return cacheBook
         }
@@ -193,6 +196,22 @@ object CacheBook {
      * @param context 协程上下文
      */
     suspend fun startProcessJob(context: CoroutineContext) = mutex.withLock {
+        coroutineScope {
+            val invalidation = launch(start = CoroutineStart.UNDISPATCHED) {
+                appDb.invalidationTracker.createFlow("chapters").collect {
+                    cacheBookMap.values.forEach { it.invalidateChapters() }
+                }
+            }
+            try {
+                processQueue(context)
+            } finally {
+                invalidation.cancel()
+                cacheBookMap.values.forEach { it.invalidateChapters() }
+            }
+        }
+    }
+
+    private suspend fun processQueue(context: CoroutineContext) {
         setWorkingState(true)
         flow {
             while (currentCoroutineContext().isActive && cacheBookMap.isNotEmpty()) {
@@ -265,6 +284,15 @@ object CacheBook {
 
     class CacheBookModel(var bookSource: BookSource, var book: Book) {
 
+        private val chapterWindow = ChapterWindow(
+            single = { url, index -> appDb.bookChapterDao.getChapter(url, index) },
+            range = { url, start, end ->
+                appDb.bookChapterDao.getChapterList(url, start, end).associateBy { it.index }
+            },
+        )
+
+        internal fun invalidateChapters() = chapterWindow.clear()
+
         private val waitDownloadSet = linkedSetOf<Int>()
         private val onDownloadSet = linkedSetOf<Int>()
         private val tasks = CompositeCoroutine()
@@ -323,6 +351,7 @@ object CacheBook {
          */
         @Synchronized
         fun stop() {
+            invalidateChapters()
             waitDownloadSet.clear()
             tasks.clear()
             isStopped = true
@@ -338,6 +367,7 @@ object CacheBook {
          */
         @Synchronized
         fun addDownload(start: Int, end: Int) {
+            invalidateChapters()
             isStopped = false
             for (i in start..end) {
                 if (!onDownloadSet.contains(i)) {
@@ -448,7 +478,7 @@ object CacheBook {
                 waitDownloadSet.remove(chapterIndex)
                 return
             }
-            val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex) ?: let {
+            val chapter = chapterWindow.take(book.bookUrl, chapterIndex, waitDownloadSet) ?: let {
                 waitDownloadSet.remove(chapterIndex)
                 return
             }

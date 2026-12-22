@@ -14,8 +14,10 @@ interface BookshelfImportGateway {
     /** 全部启用书源（导入匹配与占位补全共用） */
     suspend fun enabledSourceParts(): List<BookSourcePart>
 
-    /** 按书名+作者查书（含占位书） */
-    suspend fun findBook(name: String, author: String): Book?
+    /** 按书名批量查询，按书名和作者精确区分已有书籍与占位书。 */
+    suspend fun findBooks(names: List<String>): Map<Pair<String, String>, Book>
+
+    suspend fun savePlaceholders(books: List<Book>)
 
     suspend fun insertBook(book: Book)
 

@@ -34,6 +34,8 @@
   普通书源用全局域名容器，定时任务用按任务分桶的 `TaskCookieStore`，两者互不可见。
 - 禁止把 cookie 明文写入日志；`AppLog` 输出必须脱敏（见日志规范，P2 待补）。
 
+- 书源脚本请求异常只记录操作、主机及异常类型。文件名探测仅记录主机、状态码和有效长度。调试事件复制与导出的网络字段由 `SafeDiagnostics.forExport` 过滤，排除 URL 路径、查询串、请求头、Cookie 与正文。
+
 ## 5. 代理与自签证书
 
 - 代理客户端走 `getProxyClient(proxy)` 并用 `ConcurrentHashMap` 缓存，

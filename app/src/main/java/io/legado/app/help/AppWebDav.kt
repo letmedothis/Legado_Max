@@ -11,17 +11,21 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.BackupStatus
+import io.legado.app.help.storage.cloudBlocker
+import io.legado.app.help.storage.matchesCloud
 import io.legado.app.help.storage.BackupCrypto
 import io.legado.app.help.storage.BackupManifest
+import io.legado.app.help.storage.BackupProtectionException
 import io.legado.app.help.storage.Restore
 import io.legado.app.help.storage.RestorePolicy
 import io.legado.app.lib.webdav.Authorization
 import io.legado.app.lib.webdav.WebDav
 import io.legado.app.lib.webdav.WebDavException
 import io.legado.app.lib.webdav.WebDavFile
+import io.legado.app.lib.webdav.WebDavUnauthorizedException
 import io.legado.app.model.remote.RemoteBookWebDav
 import io.legado.app.utils.AlphanumComparator
-import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.UrlUtil
@@ -179,7 +183,7 @@ object AppWebDav {
             }.reversed()
             files.forEach { webDav ->
                 val name = webDav.displayName
-                if (name.startsWith("backup")) {
+                if (name.startsWith("backup") && !name.endsWith(".manifest.json")) {
                     names.add(name)
                 }
             }
@@ -245,7 +249,7 @@ object AppWebDav {
             authorization?.let {
                 var lastBackupFile: WebDavFile? = null
                 WebDav(rootWebDavUrl, it).listFiles().reversed().forEach { webDavFile ->
-                    if (webDavFile.displayName.startsWith("backup")) {
+                    if (webDavFile.displayName.startsWith("backup") && !webDavFile.displayName.endsWith(".manifest.json")) {
                         if (lastBackupFile == null
                             || webDavFile.lastModify > lastBackupFile.lastModify
                         ) {
@@ -265,65 +269,75 @@ object AppWebDav {
      * @throws Exception 上传失败时抛出异常
      */
     @Throws(Exception::class)
-    suspend fun backUpWebDav(fileName: String) {
-        if (!NetworkUtils.isAvailable()) return
-        val authorization = authorization ?: return
-        val manifest = BackupManifest.read(File(Backup.backupPath, BackupManifest.FILE_NAME))
-        // 内容签名与云端最新备份一致时跳过上传（典型场景：数据没有变化的重复备份）
-        val unchanged = manifest != null &&
-            runCatching { latestManifestSignature() }.getOrNull() == manifest.contentSignature()
-        if (unchanged) {
-            AppLog.put("备份内容未变化，跳过云端上传")
-            return
+    suspend fun backUpWebDav(fileName: String): BackupStatus {
+        val encrypt = AppConfig.backupEncrypt
+        val settings = LocalConfig.all
+        val password = settings["password"] as? String
+        val auth = authorization
+        cloudBlocker(NetworkUtils.isAvailable(), auth != null, encrypt, password)?.let { return it }
+        if (auth == null) return BackupStatus.UNAUTHORIZED
+        val manifest = checkNotNull(BackupManifest.read(File(Backup.backupPath, BackupManifest.FILE_NAME)))
+            .copy(encrypted = encrypt, protectionId = if (encrypt) settings["backupProtectionId"] as? String else null)
+        val latest = try {
+            latestManifest()
+        } catch (_: WebDavUnauthorizedException) {
+            return BackupStatus.UNAUTHORIZED
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null // 无法确认云端内容时重新上传
         }
-        val zipFile = File(Backup.zipFilePath)
-        var uploadFile = zipFile
-        var encryptedTemp: File? = null
-        try {
-            if (AppConfig.backupEncrypt) {
-                val password = LocalConfig.password
-                if (password.isNullOrBlank()) {
-                    AppLog.put("未设置备份密码，本次备份按明文上传")
-                } else {
-                    encryptedTemp = File("${Backup.zipFilePath}.enc")
-                    BackupCrypto.encrypt(zipFile, encryptedTemp, password)
-                    uploadFile = encryptedTemp
-                }
+        if (manifest.matchesCloud(latest)) {
+            if (encrypt != AppConfig.backupEncrypt || password != LocalConfig.password) {
+                return BackupStatus.PROTECTION_FAILED
             }
-            val putUrl = "$rootWebDavUrl$fileName"
-            WebDav(putUrl, authorization).upload(uploadFile)
-            manifest?.let { uploadManifest(fileName, it) }
+            return if (encrypt) BackupStatus.UNCHANGED_ENCRYPTED else BackupStatus.UNCHANGED
+        }
+
+        val zip = File(Backup.zipFilePath)
+        val temporary = File("${Backup.zipFilePath}.enc")
+        try {
+            val upload = if (encrypt) {
+                try {
+                    BackupCrypto.encrypt(zip, temporary, checkNotNull(password))
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    return BackupStatus.PROTECTION_FAILED
+                }
+                temporary
+            } else zip
+            currentCoroutineContext().ensureActive()
+            if (encrypt != AppConfig.backupEncrypt || password != LocalConfig.password) {
+                return BackupStatus.PROTECTION_FAILED
+            }
+            val url = "$rootWebDavUrl$fileName"
+            WebDav(url, auth).upload(upload)
+            WebDav("$url.manifest.json", auth)
+                .upload(GSON.toJson(manifest).toByteArray(), "application/json")
         } finally {
-            encryptedTemp?.let { FileUtils.delete(it.absolutePath) }
+            if (temporary.exists() && !temporary.delete()) AppLog.put("加密备份暂存清理失败")
         }
         cleanupOldBackups()
+        return if (encrypt) BackupStatus.ENCRYPTED else BackupStatus.SAVED
     }
 
     /**
-     * 单独上传清单小文件，供下次备份做增量判断与恢复前摘要展示。
+     * 读取云端最新的清单；无清单（旧版本上传）时返回 null。
      */
-    private suspend fun uploadManifest(zipFileName: String, manifest: BackupManifest) {
-        val authorization = authorization ?: return
-        val name = "$zipFileName.manifest.json"
-        WebDav(rootWebDavUrl + name, authorization)
-            .upload(GSON.toJson(manifest).toByteArray(), "application/json")
-    }
-
-    /**
-     * 读取云端最新的清单签名；无清单（旧版本上传）时返回 null。
-     */
-    private suspend fun latestManifestSignature(): String? {
+    private suspend fun latestManifest(): BackupManifest? {
         val authorization = authorization ?: return null
         if (!NetworkUtils.isAvailable()) return null
         val deviceName = AppConfig.webDavDeviceName?.takeIf { it.isNotBlank() }
-        val latest = WebDav(rootWebDavUrl, authorization).listFiles()
+        val files = WebDav(rootWebDavUrl, authorization).listFiles()
+        val names = files.mapTo(hashSetOf()) { it.displayName }
+        val latest = files
+            .filter { it.displayName.removeSuffix(".manifest.json") in names }
             .filter { it.displayName.startsWith("backup") && it.displayName.endsWith(".manifest.json") }
             // 只和本设备的备份比较，避免另一台设备内容相同导致本设备跳过上传
             .filter { deviceName == null || it.displayName.contains(deviceName) }
             .maxByOrNull { it.lastModify }
             ?: return null
         val bytes = WebDav(rootWebDavUrl + latest.displayName, authorization).download()
-        return GSON.fromJsonObject<BackupManifest>(String(bytes)).getOrNull()?.contentSignature()
+        return GSON.fromJsonObject<BackupManifest>(String(bytes)).getOrNull()
     }
 
     /**
@@ -413,13 +427,15 @@ object AppWebDav {
      * @param files 本地背景图片文件数组
      */
     suspend fun upBgs(files: Array<File>) {
-        val authorization = authorization ?: return
-        if (!NetworkUtils.isAvailable()) return
+        val authorization = checkNotNull(authorization)
+        check(NetworkUtils.isAvailable())
         val bgWebDavFiles = getAllBgWebDavFiles().getOrThrow()
             .map { it.displayName }
             .toSet()
         files.forEach {
             if (!bgWebDavFiles.contains(it.name) && it.exists()) {
+                currentCoroutineContext().ensureActive()
+                if (AppConfig.backupEncrypt) throw BackupProtectionException()
                 WebDav("$bgWebDavUrl${it.name}", authorization)
                     .upload(it)
             }

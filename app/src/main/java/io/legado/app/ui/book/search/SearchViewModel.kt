@@ -26,7 +26,7 @@ class SearchViewModel(application: Application) : BaseViewModel(application) {
     val upAdapterLiveData = MutableLiveData<String>()
     var searchBookLiveData = ConflateLiveData<List<SearchBook>>(1000)
     val searchScope: SearchScope = SearchScope(AppConfig.searchScope)
-    var searchFinishLiveData = MutableLiveData<Boolean>()
+    val searchFinishLiveData = MutableLiveData<Boolean>()
     var isSearchLiveData = MutableLiveData<Boolean>()
     /** 书源状态记录 LiveData，驱动进度显示和诊断面板 */
     val sourceRecordsLiveData = MutableLiveData<List<SourceSearchRecord>>()
@@ -37,6 +37,11 @@ class SearchViewModel(application: Application) : BaseViewModel(application) {
 
         override fun getSearchScope(): SearchScope {
             return searchScope
+        }
+
+        override fun onNoSources() {
+            sourceRecordsLiveData.postValue(emptyList())
+            onSearchFinish(isEmpty = true, hasMore = false)
         }
 
         override fun onSearchStart() {
@@ -57,6 +62,9 @@ class SearchViewModel(application: Application) : BaseViewModel(application) {
         }
 
         override fun onSearchCancel(exception: Throwable?) {
+            hasMore = false
+            sourceRecordsLiveData.postValue(emptyList())
+            searchFinishLiveData.postValue(false)
             isSearchLiveData.postValue(false)
             exception?.let {
                 context.toastOnUi(it.localizedMessage)
@@ -100,6 +108,10 @@ class SearchViewModel(application: Application) : BaseViewModel(application) {
             }
             searchModel.search(searchID, searchKey)
         }
+    }
+
+    fun retryFailed() {
+        searchModel.retryFailed()
     }
 
     fun stop() {

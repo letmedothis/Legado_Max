@@ -346,8 +346,9 @@ open class WebDav(
             }
         }.onFailure {
             currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+            if (it is WebDavUnauthorizedException) throw it
+            AppLog.put("WebDAV 上传失败 ${it.javaClass.simpleName}")
+            throw WebDavException("WebDAV 上传失败 ${it.javaClass.simpleName}")
         }
     }
 
@@ -367,8 +368,9 @@ open class WebDav(
             }
         }.onFailure {
             currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+            if (it is WebDavUnauthorizedException) throw it
+            AppLog.put("WebDAV 上传失败 ${it.javaClass.simpleName}")
+            throw WebDavException("WebDAV 上传失败 ${it.javaClass.simpleName}")
         }
     }
 
@@ -388,8 +390,9 @@ open class WebDav(
             }
         }.onFailure {
             currentCoroutineContext().ensureActive()
-            AppLog.put("WebDav上传失败\n${it.localizedMessage}", it)
-            throw WebDavException("WebDav上传失败\n${it.localizedMessage}")
+            if (it is WebDavUnauthorizedException) throw it
+            AppLog.put("WebDAV 上传失败 ${it.javaClass.simpleName}")
+            throw WebDavException("WebDAV 上传失败 ${it.javaClass.simpleName}")
         }
     }
 
@@ -428,8 +431,8 @@ open class WebDav(
      */
     private fun checkResult(response: Response) {
         if (!response.isSuccessful) {
-            val body = response.body.string()
             if (response.code == 401) {
+                response.close()
                 val headers = response.headers("WWW-Authenticate")
                 val supportBasicAuth = headers.any {
                     it.startsWith("Basic", ignoreCase = true)
@@ -437,8 +440,10 @@ open class WebDav(
                 if (headers.isNotEmpty() && !supportBasicAuth) {
                     AppLog.put("服务器不支持BasicAuth认证")
                 }
+                throw WebDavUnauthorizedException()
             }
 
+            val body = response.body.string()
             if (response.message.isNotBlank() || body.isBlank()) {
                 throw WebDavException("${url}\n${response.code}:${response.message}")
             }

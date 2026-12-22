@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_audio_title">隐藏锁屏阅读信息</string>
+    <string name="privacy_audio_summary">在有声书通知和媒体控件中隐藏书名、章节、作者与封面，保留播放控制。</string>
+    <string name="privacy_crash_copy_summary">崩溃时仅自动复制异常类型到剪贴板。</string>
+    <string name="privacy_crash_preview">分享前请检查以下脱敏摘要，其中含版本信息与调用栈。没有可用的分享应用时，摘要将复制到剪贴板。</string>
+    <string name="privacy_crash_empty">脱敏后没有可显示的诊断信息。</string>
+    <string name="privacy_crash_legacy_unavailable">无法读取备份目录中的旧日志。</string>
+    <string name="privacy_cookie_show">显示 Cookie 值</string>
+    <string name="privacy_cookie_hide">隐藏 Cookie 值</string>
+    <string name="privacy_cookie_empty">当前网页没有 Cookie。</string>
+    <string name="privacy_cookie_warning">Cookie 可能包含登录凭据。请确认粘贴位置可信，再将全部原始值复制到剪贴板。</string>
+    <string name="privacy_cookie_copy_failed">复制 Cookie 失败。</string>
+</resources>
